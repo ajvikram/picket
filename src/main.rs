@@ -1,0 +1,90 @@
+mod config;
+mod detect;
+mod engine;
+mod honeypot;
+mod llm;
+mod model;
+mod scan;
+mod web;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let cfg = config::load()?;
+    let (tx, rx) = tokio::sync::mpsc::channel(1024);
+    let shared = engine::new_state();
+
+    honeypot::spawn(cfg.honeypot_ports.clone(), tx.clone());
+    if let Some(cidr) = cfg.scan_cidr.clone() {
+        scan::spawn(cidr, tx.clone());
+    }
+    let engine = tokio::spawn(engine::run(rx, shared.clone(), cfg.llm.clone()));
+
+    println!("picket is watching. Open http://{}", cfg.bind);
+    if cfg.llm.is_none() {
+        println!("No LLM configured; findings show without a plain-language explanation.");
+    }
+
+    tokio::select! {
+        r = web::serve(&cfg.bind, shared.clone()) => r?,
+        _ = tokio::signal::ctrl_c() => println!("\npicket stopping."),
+    }
+    engine.abort();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::detect::Detector;
+    use crate::model::{Event, EventKind, Level};
+
+    fn decoy_hit(src: &str, ts: i64) -> Event {
+        let mut ev = Event::new(EventKind::HoneypotHit, src, "decoy:23", "connected");
+        ev.ts = ts;
+        ev
+    }
+
+    #[test]
+    fn decoy_touch_is_an_act_finding() {
+        let mut d = Detector::default();
+        let f = d.on(&decoy_hit("10.0.0.5", 100)).expect("decoy hit must produce a finding");
+        assert_eq!(f.level, Level::Act);
+        assert_eq!(f.device, "10.0.0.5");
+    }
+
+    #[test]
+    fn rapid_decoy_touches_read_as_automated() {
+        let mut d = Detector::default();
+        let mut last = None;
+        for ts in 100..106 {
+            last = d.on(&decoy_hit("10.0.0.9", ts));
+        }
+        let f = last.expect("finding");
+        assert!(f.title.contains("automatically"), "expected automation wording, got {:?}", f.title);
+    }
+
+    #[test]
+    fn slow_decoy_touches_do_not_escalate() {
+        let mut d = Detector::default();
+        let mut last = None;
+        for i in 0..6 {
+            last = d.on(&decoy_hit("10.0.0.7", 100 + i * 100));
+        }
+        let f = last.expect("finding");
+        assert!(!f.title.contains("automatically"), "spaced-out touches should not read as automated");
+    }
+
+    #[test]
+    fn open_adb_port_is_an_act_finding() {
+        let mut d = Detector::default();
+        let ev = Event::new(EventKind::OpenPort, "10.0.0.8", "10.0.0.8:5555", "port 5555 is open");
+        let f = d.on(&ev).expect("open adb port must produce a finding");
+        assert_eq!(f.level, Level::Act);
+    }
+
+    #[test]
+    fn a_seen_device_alone_is_not_a_finding() {
+        let mut d = Detector::default();
+        let ev = Event::new(EventKind::DeviceSeen, "scan", "10.0.0.2", "answered");
+        assert!(d.on(&ev).is_none());
+    }
+}

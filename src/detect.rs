@@ -1,0 +1,57 @@
+use crate::model::{Event, EventKind, Finding, Level};
+use std::collections::HashMap;
+
+const TEMPO_WINDOW: i64 = 10;
+const TEMPO_HITS: usize = 5;
+
+/// Carries the little state the rules need between events (so far, only the
+/// timing of recent decoy hits per source, for the automation heuristic).
+#[derive(Default)]
+pub struct Detector {
+    decoy_hits: HashMap<String, Vec<i64>>,
+}
+
+impl Detector {
+    /// Turns one event into at most one grounded finding using fixed rules.
+    /// No model runs here: the decision is deterministic and carries evidence.
+    pub fn on(&mut self, ev: &Event) -> Option<Finding> {
+        match ev.kind {
+            EventKind::HoneypotHit => Some(self.on_decoy(ev)),
+            EventKind::OpenPort => risky_port(ev),
+            EventKind::DeviceSeen | EventKind::DnsQuery => None,
+        }
+    }
+
+    fn on_decoy(&mut self, ev: &Event) -> Finding {
+        let hits = self.decoy_hits.entry(ev.src.clone()).or_default();
+        hits.push(ev.ts);
+        hits.retain(|&t| ev.ts - t <= TEMPO_WINDOW);
+        let rapid = hits.len() >= TEMPO_HITS;
+
+        let mut evidence = vec![
+            format!("{} touched a decoy that no real device should reach.", ev.src),
+            ev.detail.clone(),
+        ];
+        if rapid {
+            evidence.push(format!("{} decoy touches in under {TEMPO_WINDOW}s — machine-paced, not a person.", hits.len()));
+            Finding::new(Level::Act, format!("{} is probing your network automatically", ev.src), ev.src.clone(), evidence)
+        } else {
+            Finding::new(Level::Act, format!("{} touched a decoy device", ev.src), ev.src.clone(), evidence)
+        }
+    }
+}
+
+fn risky_port(ev: &Event) -> Option<Finding> {
+    let port = ev.dst.rsplit(':').next()?.parse::<u16>().ok()?;
+    let (level, what) = match port {
+        5555 => (Level::Act, "Android debugging, which lets anyone install apps"),
+        23 | 2323 => (Level::Fix, "Telnet, an old way in that sends everything in the clear"),
+        _ => return None,
+    };
+    Some(Finding::new(
+        level,
+        format!("{} has a risky door open", ev.src),
+        ev.src.clone(),
+        vec![format!("Port {port} is open on {}: {what}.", ev.src)],
+    ))
+}

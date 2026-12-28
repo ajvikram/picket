@@ -1,0 +1,25 @@
+# Copy to config.toml to change the defaults. Every field is optional.
+
+# Where the local page listens. Keep it on loopback.
+bind = "127.0.0.1:8787"
+
+# Decoy ports. Nothing real should ever connect to these.
+honeypot_ports = [23, 80, 2323, 5555]
+
+# A private /24 to scan for reachable ports. Leave it out to skip scanning.
+# scan_cidr = "192.168.86.0/24"
+
+# Bring your own LLM. Any OpenAI-compatible endpoint works. Leave this section
+# out and findings still show, just without a plain-language explanation.
+#
+# Hosted example:
+# [llm]
+# base_url = "https://api.openai.com/v1"
+# api_key = "sk-..."
+# model = "gpt-4o-mini"
+#
+# Local example (Ollama):
+# [llm]
+# base_url = "http://127.0.0.1:11434/v1"
+# api_key = ""
+# model = "qwen2.5"
