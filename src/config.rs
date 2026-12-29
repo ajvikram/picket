@@ -26,9 +26,24 @@ pub struct Config {
     /// A DNS query log to tail (dnsmasq/Pi-hole/AdGuard). Left out, no DNS.
     #[serde(default)]
     pub dns_log: Option<String>,
-    /// Domains to flag when they appear in the DNS log (substring match).
+    /// Domains to flag when they appear in a DNS lookup (substring match).
     #[serde(default)]
     pub dns_watch: Vec<String>,
+    /// Run picket's own DNS forwarder so devices pointed at it are logged.
+    #[serde(default)]
+    pub dns_serve: bool,
+    #[serde(default = "default_dns_port")]
+    pub dns_port: u16,
+    #[serde(default = "default_dns_upstream")]
+    pub dns_upstream: String,
+}
+
+fn default_dns_port() -> u16 {
+    53
+}
+
+fn default_dns_upstream() -> String {
+    "1.1.1.1:53".into()
 }
 
 /// A webhook (e.g. an ntfy topic) that receives a line per finding.
@@ -80,6 +95,9 @@ impl Default for Config {
             web_key: None,
             dns_log: None,
             dns_watch: Vec::new(),
+            dns_serve: false,
+            dns_port: default_dns_port(),
+            dns_upstream: default_dns_upstream(),
         }
     }
 }

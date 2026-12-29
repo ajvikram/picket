@@ -1,24 +1,54 @@
 use crate::config::Config;
 use crate::detect::Detector;
-use crate::model::{Event, Finding};
+use crate::model::{Event, EventKind, Finding, Level};
 use crate::{llm, notify};
 use serde::Serialize;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use tokio::sync::mpsc::Receiver;
 use tokio::sync::RwLock;
 
-const KEEP_EVENTS: usize = 200;
+const KEEP_DNS: usize = 60;
+const TOP_DOMAINS: usize = 8;
 
-/// What the local page shows. Held behind a lock so the web task can read it
-/// while the engine writes.
+/// Everything the one-page dashboard shows: threats, the device inventory, and
+/// the DNS traffic summary.
 #[derive(Default, Clone, Serialize)]
 pub struct State {
     pub findings: Vec<Finding>,
-    pub recent: Vec<Event>,
-    pub devices: BTreeSet<String>,
+    pub devices: Vec<DeviceView>,
+    pub dns: DnsView,
     pub traps: Vec<u16>,
     pub since: i64,
+}
+
+#[derive(Clone, Serialize)]
+pub struct DeviceView {
+    pub ip: String,
+    pub kind: String,
+    pub ports: Vec<u16>,
+    pub level: Option<Level>,
+    pub last: i64,
+}
+
+#[derive(Default, Clone, Serialize)]
+pub struct DnsView {
+    pub total: u64,
+    pub top: Vec<DomainCount>,
+    pub recent: Vec<DnsLine>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct DomainCount {
+    pub domain: String,
+    pub count: u64,
+}
+
+#[derive(Clone, Serialize)]
+pub struct DnsLine {
+    pub ts: i64,
+    pub client: String,
+    pub domain: String,
 }
 
 pub type Shared = Arc<RwLock<State>>;
@@ -27,64 +57,142 @@ pub fn new_state(traps: Vec<u16>, since: i64) -> Shared {
     Arc::new(RwLock::new(State { traps, since, ..Default::default() }))
 }
 
-/// The one place that turns events into findings. Detectors decide; the LLM, if
-/// configured, only explains what they already concluded.
+#[derive(Default)]
+struct Dev {
+    ports: BTreeSet<u16>,
+    last: i64,
+}
+
+/// The one place that turns events into the dashboard. Detectors decide
+/// findings; the inventory and traffic views are accumulated from the events.
 pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
     let mut detector = Detector::new(cfg.dns_watch.clone());
     let local: HashSet<String> = ["127.0.0.1".to_string(), "::1".to_string()]
         .into_iter()
         .chain(crate::model::own_ip().map(|ip| ip.to_string()))
         .collect();
+
+    let mut devices: BTreeMap<String, Dev> = BTreeMap::new();
+    let mut counts: HashMap<String, u64> = HashMap::new();
+    let mut recent: VecDeque<DnsLine> = VecDeque::new();
+    let mut total: u64 = 0;
+    let mut findings: Vec<Finding> = Vec::new();
+
     while let Some(ev) = rx.recv().await {
-        // This machine scanning its own decoys is not an attacker.
-        let finding = if local.contains(&ev.src) { None } else { detector.on(&ev) };
-        {
-            let mut st = shared.write().await;
-            if let crate::model::EventKind::DeviceSeen = ev.kind {
-                st.devices.insert(ev.dst.clone());
+        match ev.kind {
+            EventKind::DeviceSeen => {
+                devices.entry(ev.dst.clone()).or_default().last = ev.ts;
             }
-            st.recent.push(ev);
-            let overflow = st.recent.len().saturating_sub(KEEP_EVENTS);
-            if overflow > 0 {
-                st.recent.drain(0..overflow);
-            }
-        }
-
-        let Some(mut finding) = finding else { continue };
-        if let Some(llm) = &cfg.llm {
-            match llm::explain(llm, &finding).await {
-                Ok(text) => finding.explain = Some(text),
-                Err(e) => eprintln!("picket: could not explain finding: {e}"),
-            }
-        }
-        {
-            let mut st = shared.write().await;
-            st.findings.push(finding.clone());
-        }
-        save(&shared).await;
-
-        if let Some(n) = &cfg.notify {
-            if let Err(e) = notify::send(&n.webhook, &finding).await {
-                eprintln!("picket: notify failed: {e}");
-            }
-        }
-        if let Some(a) = &cfg.action {
-            if finding.level >= a.min_level {
-                let cmd = a.command.clone();
-                let f = finding.clone();
-                match tokio::task::spawn_blocking(move || crate::action::run(&cmd, &f)).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(e)) => eprintln!("picket: action failed: {e}"),
-                    Err(e) => eprintln!("picket: action task failed: {e}"),
+            EventKind::OpenPort => {
+                if let Some(port) = ev.dst.rsplit(':').next().and_then(|p| p.parse().ok()) {
+                    let d = devices.entry(ev.src.clone()).or_default();
+                    d.ports.insert(port);
+                    d.last = ev.ts;
                 }
+            }
+            EventKind::DnsQuery => {
+                total += 1;
+                *counts.entry(ev.dst.clone()).or_default() += 1;
+                recent.push_front(DnsLine { ts: ev.ts, client: ev.src.clone(), domain: ev.dst.clone() });
+                recent.truncate(KEEP_DNS);
+            }
+            EventKind::HoneypotHit => {}
+        }
+
+        // A finding, unless the event is this host's own traffic.
+        let mut added = false;
+        if !local.contains(&ev.src) {
+            if let Some(mut f) = detector.on(&ev) {
+                if let Some(llm) = &cfg.llm {
+                    match llm::explain(llm, &f).await {
+                        Ok(t) => f.explain = Some(t),
+                        Err(e) => eprintln!("picket: could not explain finding: {e}"),
+                    }
+                }
+                enforce(&cfg, &f).await;
+                findings.push(f);
+                added = true;
+            }
+        }
+
+        publish(&shared, &devices, &counts, &recent, total, &findings).await;
+        if added {
+            save(&findings);
+        }
+    }
+}
+
+async fn enforce(cfg: &Config, f: &Finding) {
+    if let Some(n) = &cfg.notify {
+        if let Err(e) = notify::send(&n.webhook, f).await {
+            eprintln!("picket: notify failed: {e}");
+        }
+    }
+    if let Some(a) = &cfg.action {
+        if f.level >= a.min_level {
+            let cmd = a.command.clone();
+            let ff = f.clone();
+            match tokio::task::spawn_blocking(move || crate::action::run(&cmd, &ff)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => eprintln!("picket: action failed: {e}"),
+                Err(e) => eprintln!("picket: action task failed: {e}"),
             }
         }
     }
 }
 
-async fn save(shared: &Shared) {
-    let st = shared.read().await;
-    let Ok(json) = serde_json::to_vec_pretty(&st.findings) else { return };
+async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &HashMap<String, u64>, recent: &VecDeque<DnsLine>, total: u64, findings: &[Finding]) {
+    let mut worst: HashMap<&str, Level> = HashMap::new();
+    for f in findings {
+        let e = worst.entry(f.device.as_str()).or_insert(f.level);
+        if f.level > *e {
+            *e = f.level;
+        }
+    }
+    let device_views: Vec<DeviceView> = devices
+        .iter()
+        .map(|(ip, d)| DeviceView {
+            ip: ip.clone(),
+            kind: kind_from_ports(&d.ports),
+            ports: d.ports.iter().copied().collect(),
+            level: worst.get(ip.as_str()).copied(),
+            last: d.last,
+        })
+        .collect();
+
+    let mut top: Vec<DomainCount> = counts
+        .iter()
+        .map(|(domain, count)| DomainCount { domain: domain.clone(), count: *count })
+        .collect();
+    top.sort_by(|a, b| b.count.cmp(&a.count).then(a.domain.cmp(&b.domain)));
+    top.truncate(TOP_DOMAINS);
+
+    let mut st = shared.write().await;
+    st.findings = findings.to_vec();
+    st.devices = device_views;
+    st.dns = DnsView { total, top, recent: recent.iter().take(40).cloned().collect() };
+}
+
+/// A rough kind from the ports a device answered on, so the list reads for a
+/// non-expert without a full device fingerprint.
+fn kind_from_ports(ports: &BTreeSet<u16>) -> String {
+    if ports.contains(&5555) {
+        "Streaming box / Android".into()
+    } else if ports.contains(&554) {
+        "Camera".into()
+    } else if ports.contains(&23) || ports.contains(&2323) {
+        "Device with Telnet".into()
+    } else if ports.contains(&22) {
+        "Computer or server".into()
+    } else if ports.contains(&80) || ports.contains(&443) {
+        "Web device or router".into()
+    } else {
+        "Device".into()
+    }
+}
+
+fn save(findings: &[Finding]) {
+    let Ok(json) = serde_json::to_vec_pretty(findings) else { return };
     let path = history_path();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);

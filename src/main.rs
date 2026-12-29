@@ -2,6 +2,7 @@ mod action;
 mod config;
 mod detect;
 mod dns;
+mod dnsserver;
 mod engine;
 mod honeypot;
 mod llm;
@@ -24,6 +25,9 @@ async fn main() -> anyhow::Result<()> {
     }
     if let Some(log) = cfg.dns_log.clone() {
         dns::spawn(log, tx.clone());
+    }
+    if cfg.dns_serve {
+        dnsserver::spawn(cfg.dns_port, cfg.dns_upstream.clone(), tx.clone());
     }
     let engine = tokio::spawn(engine::run(rx, shared.clone(), cfg.clone()));
 
