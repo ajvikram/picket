@@ -8,12 +8,12 @@ use tokio::sync::mpsc::Sender;
 /// A small DNS forwarder: devices point their DNS here, picket records every
 /// lookup (which device asked for which domain) and relays it to an upstream
 /// resolver. This feeds the Traffic view without a separate Pi-hole.
-pub fn spawn(port: u16, upstream: String, tx: Sender<Event>) {
+pub fn spawn(bind: String, port: u16, upstream: String, tx: Sender<Event>) {
     tokio::spawn(async move {
         match upstream.parse::<SocketAddr>() {
             Ok(up) => {
-                if let Err(e) = serve(port, up, tx).await {
-                    eprintln!("picket: dns forwarder on :{port} stopped: {e}");
+                if let Err(e) = serve(&bind, port, up, tx).await {
+                    eprintln!("picket: dns forwarder on {bind}:{port} stopped: {e}");
                 }
             }
             Err(e) => eprintln!("picket: bad dns_upstream {upstream}: {e}"),
@@ -21,8 +21,8 @@ pub fn spawn(port: u16, upstream: String, tx: Sender<Event>) {
     });
 }
 
-async fn serve(port: u16, upstream: SocketAddr, tx: Sender<Event>) -> anyhow::Result<()> {
-    let sock = Arc::new(UdpSocket::bind(("0.0.0.0", port)).await?);
+async fn serve(bind: &str, port: u16, upstream: SocketAddr, tx: Sender<Event>) -> anyhow::Result<()> {
+    let sock = Arc::new(UdpSocket::bind((bind, port)).await?);
     let mut buf = [0u8; 1500];
     loop {
         let (n, client) = sock.recv_from(&mut buf).await?;

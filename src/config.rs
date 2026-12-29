@@ -34,12 +34,20 @@ pub struct Config {
     pub dns_serve: bool,
     #[serde(default = "default_dns_port")]
     pub dns_port: u16,
+    /// Address the DNS forwarder binds. Default all interfaces; set it to this
+    /// host's LAN IP to avoid a conflict with a local resolver on 127.0.0.53.
+    #[serde(default = "default_dns_bind")]
+    pub dns_bind: String,
     #[serde(default = "default_dns_upstream")]
     pub dns_upstream: String,
 }
 
 fn default_dns_port() -> u16 {
     53
+}
+
+fn default_dns_bind() -> String {
+    "0.0.0.0".into()
 }
 
 fn default_dns_upstream() -> String {
@@ -97,6 +105,7 @@ impl Default for Config {
             dns_watch: Vec::new(),
             dns_serve: false,
             dns_port: default_dns_port(),
+            dns_bind: default_dns_bind(),
             dns_upstream: default_dns_upstream(),
         }
     }
