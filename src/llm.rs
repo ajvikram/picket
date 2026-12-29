@@ -23,7 +23,9 @@ pub async fn explain(llm: &Llm, finding: &Finding) -> anyhow::Result<String> {
     let body = ChatRequest {
         model: &llm.model,
         temperature: 0.2,
-        max_tokens: 500,
+        // Reasoning models (Qwen3, R1) spend tokens thinking before the answer;
+        // too small a budget is all <think> and no reply. Leave room for both.
+        max_tokens: 2000,
         messages: vec![
             Message { role: "system", content: SYSTEM.to_string() },
             Message { role: "user", content: user },
