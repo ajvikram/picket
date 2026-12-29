@@ -30,11 +30,14 @@ pub struct DeviceView {
     pub ports: Vec<u16>,
     pub level: Option<Level>,
     pub last: i64,
+    pub lookups: u64,
+    pub top: Vec<DomainCount>,
 }
 
 #[derive(Default, Clone, Serialize)]
 pub struct DnsView {
     pub total: u64,
+    pub blocked: u64,
     pub top: Vec<DomainCount>,
     pub recent: Vec<DnsLine>,
 }
@@ -50,6 +53,7 @@ pub struct DnsLine {
     pub ts: i64,
     pub client: String,
     pub domain: String,
+    pub blocked: bool,
 }
 
 pub type Shared = Arc<RwLock<State>>;
@@ -76,8 +80,10 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
 
     let mut devices: BTreeMap<String, Dev> = BTreeMap::new();
     let mut counts: HashMap<String, u64> = HashMap::new();
+    let mut per_dev: HashMap<String, HashMap<String, u64>> = HashMap::new();
     let mut recent: VecDeque<DnsLine> = VecDeque::new();
     let mut total: u64 = 0;
+    let mut blocked: u64 = 0;
     let mut findings: Vec<Finding> = Vec::new();
 
     while let Some(ev) = rx.recv().await {
@@ -98,11 +104,16 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
             }
             EventKind::DnsQuery => {
                 total += 1;
+                let was_blocked = ev.detail == "blocked";
+                if was_blocked {
+                    blocked += 1;
+                }
                 *counts.entry(ev.dst.clone()).or_default() += 1;
-                recent.push_front(DnsLine { ts: ev.ts, client: ev.src.clone(), domain: ev.dst.clone() });
+                *per_dev.entry(ev.src.clone()).or_default().entry(ev.dst.clone()).or_default() += 1;
+                recent.push_front(DnsLine { ts: ev.ts, client: ev.src.clone(), domain: ev.dst.clone(), blocked: was_blocked });
                 recent.truncate(KEEP_DNS);
             }
-            EventKind::HoneypotHit => {}
+            EventKind::HoneypotHit | EventKind::CameraRisk => {}
         }
 
         // A finding, unless the event is this host's own traffic.
@@ -121,7 +132,7 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
             }
         }
 
-        publish(&shared, &devices, &counts, &recent, total, &findings).await;
+        publish(&shared, &devices, &counts, &per_dev, &recent, total, blocked, &findings).await;
         if added {
             save(&findings);
         }
@@ -147,7 +158,8 @@ async fn enforce(cfg: &Config, f: &Finding) {
     }
 }
 
-async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &HashMap<String, u64>, recent: &VecDeque<DnsLine>, total: u64, findings: &[Finding]) {
+#[allow(clippy::too_many_arguments)]
+async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &HashMap<String, u64>, per_dev: &HashMap<String, HashMap<String, u64>>, recent: &VecDeque<DnsLine>, total: u64, blocked: u64, findings: &[Finding]) {
     let mut worst: HashMap<&str, Level> = HashMap::new();
     for f in findings {
         let e = worst.entry(f.device.as_str()).or_insert(f.level);
@@ -157,13 +169,24 @@ async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &Hash
     }
     let device_views: Vec<DeviceView> = devices
         .iter()
-        .map(|(ip, d)| DeviceView {
-            ip: ip.clone(),
-            name: d.name.clone(),
-            kind: kind(&d.name, &d.ports),
-            ports: d.ports.iter().copied().collect(),
-            level: worst.get(ip.as_str()).copied(),
-            last: d.last,
+        .map(|(ip, d)| {
+            let seen = per_dev.get(ip);
+            let lookups = seen.map(|m| m.values().sum()).unwrap_or(0);
+            let mut top: Vec<DomainCount> = seen
+                .map(|m| m.iter().map(|(dm, c)| DomainCount { domain: dm.clone(), count: *c }).collect())
+                .unwrap_or_default();
+            top.sort_by(|a, b| b.count.cmp(&a.count).then(a.domain.cmp(&b.domain)));
+            top.truncate(5);
+            DeviceView {
+                ip: ip.clone(),
+                name: d.name.clone(),
+                kind: kind(&d.name, &d.ports),
+                ports: d.ports.iter().copied().collect(),
+                level: worst.get(ip.as_str()).copied(),
+                last: d.last,
+                lookups,
+                top,
+            }
         })
         .collect();
 
@@ -177,7 +200,7 @@ async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &Hash
     let mut st = shared.write().await;
     st.findings = findings.to_vec();
     st.devices = device_views;
-    st.dns = DnsView { total, top, recent: recent.iter().take(40).cloned().collect() };
+    st.dns = DnsView { total, blocked, top, recent: recent.iter().take(40).cloned().collect() };
 }
 
 /// A rough kind, guessed from the reverse-DNS name first and the open ports

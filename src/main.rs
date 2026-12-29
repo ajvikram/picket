@@ -27,7 +27,11 @@ async fn main() -> anyhow::Result<()> {
         dns::spawn(log, tx.clone());
     }
     if cfg.dns_serve {
-        dnsserver::spawn(cfg.dns_bind.clone(), cfg.dns_port, cfg.dns_upstream.clone(), tx.clone());
+        let block = std::sync::Arc::new(dnsserver::blocklist(&cfg.dns_block, &cfg.dns_block_file));
+        if !block.is_empty() {
+            println!("DNS blocking {} domains.", block.len());
+        }
+        dnsserver::spawn(cfg.dns_bind.clone(), cfg.dns_port, cfg.dns_upstream.clone(), block, tx.clone());
     }
     let engine = tokio::spawn(engine::run(rx, shared.clone(), cfg.clone()));
 

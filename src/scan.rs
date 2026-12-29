@@ -2,6 +2,7 @@ use crate::model::{Event, EventKind};
 use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::process::Command;
 use tokio::sync::mpsc::Sender;
@@ -45,8 +46,16 @@ async fn sweep(addrs: Vec<Ipv4Addr>, tx: &Sender<Event>) {
             }
             let name = reverse(ip).await.unwrap_or_default();
             let _ = tx.send(Event::new(EventKind::DeviceSeen, "scan", ip.to_string(), name)).await;
-            for port in open {
+            for port in &open {
                 let _ = tx.send(Event::new(EventKind::OpenPort, ip.to_string(), format!("{ip}:{port}"), format!("port {port} is open"))).await;
+            }
+            if open.contains(&554) {
+                if let Some(server) = rtsp_server(ip).await {
+                    let low = server.to_lowercase();
+                    if low.contains("hipcam") || low.contains("realserver") {
+                        let _ = tx.send(Event::new(EventKind::CameraRisk, ip.to_string(), format!("camera:{ip}"), server)).await;
+                    }
+                }
             }
         }));
     }
@@ -74,6 +83,22 @@ async fn pings(ip: Ipv4Addr) -> bool {
         .await
         .map(|o| o.status.success())
         .unwrap_or(false)
+}
+
+/// Asks an RTSP camera what its video server software is (the Server header),
+/// so a known-vulnerable one can be flagged. Sends no credentials.
+async fn rtsp_server(ip: Ipv4Addr) -> Option<String> {
+    let mut stream = tokio::time::timeout(CONNECT_WAIT, TcpStream::connect((ip, 554))).await.ok()?.ok()?;
+    let req = format!("OPTIONS rtsp://{ip}/ RTSP/1.0\r\nCSeq: 1\r\n\r\n");
+    stream.write_all(req.as_bytes()).await.ok()?;
+    let mut buf = [0u8; 512];
+    let n = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut buf)).await.ok()?.ok()?;
+    let text = String::from_utf8_lossy(&buf[..n]);
+    text.lines()
+        .find(|l| l.to_lowercase().starts_with("server:"))
+        .and_then(|l| l.split_once(':').map(|(_, v)| v))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 /// The device's name by reverse DNS, as the router knows it, or None.

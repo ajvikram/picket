@@ -30,6 +30,8 @@ pub enum EventKind {
     DeviceSeen,
     /// A DNS lookup was observed (optional collector).
     DnsQuery,
+    /// A camera running software with published flaws was found.
+    CameraRisk,
 }
 
 /// A grounded conclusion a detector drew from one or more events. The optional

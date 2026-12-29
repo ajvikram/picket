@@ -29,6 +29,12 @@ pub struct Config {
     /// Domains to flag when they appear in a DNS lookup (substring match).
     #[serde(default)]
     pub dns_watch: Vec<String>,
+    /// Domains to block (sinkhole to NXDOMAIN). A match covers subdomains.
+    #[serde(default)]
+    pub dns_block: Vec<String>,
+    /// A blocklist file to load, one domain per line or hosts format.
+    #[serde(default)]
+    pub dns_block_file: Option<String>,
     /// Run picket's own DNS forwarder so devices pointed at it are logged.
     #[serde(default)]
     pub dns_serve: bool,
@@ -103,6 +109,8 @@ impl Default for Config {
             web_key: None,
             dns_log: None,
             dns_watch: Vec::new(),
+            dns_block: Vec::new(),
+            dns_block_file: None,
             dns_serve: false,
             dns_port: default_dns_port(),
             dns_bind: default_dns_bind(),

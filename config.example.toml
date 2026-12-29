@@ -46,3 +46,7 @@ honeypot_ports = [23, 80, 2323, 5555]
 # dns_log = "/var/log/dnsmasq.log"
 # Flag a DNS lookup when the domain contains any of these (substring match).
 # dns_watch = ["known-bad.example", "coin-miner"]
+# Block domains (sinkhole to NXDOMAIN); a match covers subdomains. Combine an
+# inline list with a blocklist file (one domain per line, or hosts format).
+# dns_block = ["doubleclick.net", "ads.example"]
+# dns_block_file = "/home/you/picket/blocklist.txt"

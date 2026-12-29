@@ -25,6 +25,7 @@ impl Detector {
             EventKind::HoneypotHit => Some(self.on_decoy(ev)),
             EventKind::OpenPort => risky_port(ev),
             EventKind::DnsQuery => self.on_dns(ev),
+            EventKind::CameraRisk => Some(camera_finding(ev)),
             EventKind::DeviceSeen => None,
         }
     }
@@ -57,6 +58,20 @@ impl Detector {
             Finding::new(Level::Act, format!("{} touched a decoy device", ev.src), ev.src.clone(), evidence)
         }
     }
+}
+
+/// A camera whose video service names software with published flaws. Modelled
+/// on the Hipcam/Hi3510 family, where fixes are rare.
+fn camera_finding(ev: &Event) -> Finding {
+    Finding::new(
+        Level::Fix,
+        format!("{} is a camera with known security holes", ev.src),
+        ev.src.clone(),
+        vec![
+            format!("Its video service calls itself \"{}\".", ev.detail),
+            "Flaws are published for cameras with that software: CVE-2022-38970, CVE-2023-50685 and CVE-2024-5096.".into(),
+        ],
+    )
 }
 
 fn risky_port(ev: &Event) -> Option<Finding> {
