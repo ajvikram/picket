@@ -1,4 +1,5 @@
 mod action;
+mod arp;
 mod config;
 mod detect;
 mod dns;
@@ -25,6 +26,9 @@ async fn main() -> anyhow::Result<()> {
     }
     for cidr in &cfg.scan_cidrs {
         scan::spawn(cidr.clone(), tx.clone());
+    }
+    if cfg.arp_watch {
+        arp::spawn(tx.clone());
     }
     if let Some(log) = cfg.dns_log.clone() {
         dns::spawn(log, tx.clone());

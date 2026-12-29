@@ -140,7 +140,7 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
                 recent.push_front(DnsLine { ts: ev.ts, client: ev.src.clone(), domain: ev.dst.clone(), blocked: was_blocked });
                 recent.truncate(KEEP_DNS);
             }
-            EventKind::HoneypotHit | EventKind::CameraRisk => {}
+            EventKind::HoneypotHit | EventKind::CameraRisk | EventKind::ArpSpoof => {}
         }
 
         // A finding, unless the event is this host's own traffic.

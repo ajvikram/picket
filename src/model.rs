@@ -32,6 +32,8 @@ pub enum EventKind {
     DnsQuery,
     /// A camera running software with published flaws was found.
     CameraRisk,
+    /// The ARP cache shows a sign of spoofing (a MAC claiming an address).
+    ArpSpoof,
 }
 
 /// A grounded conclusion a detector drew from one or more events. The optional

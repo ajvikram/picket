@@ -1,21 +1,26 @@
 use crate::model::{Event, EventKind, Finding, Level};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const TEMPO_WINDOW: i64 = 10;
 const TEMPO_HITS: usize = 5;
+const SCAN_WINDOW: i64 = 20;
+const SCAN_PORTS: usize = 3;
 
 /// Carries the little state the rules need between events: the timing of recent
-/// decoy hits per source (for the automation heuristic), and the domains to flag
-/// in the DNS log.
+/// decoy hits per source (automation heuristic), the distinct decoy ports each
+/// source has touched (port-scan detection), the domains to flag in the DNS log,
+/// and the C2-style domains already reported (so each is flagged once).
 #[derive(Default)]
 pub struct Detector {
     decoy_hits: HashMap<String, Vec<i64>>,
+    scan_ports: HashMap<String, Vec<(i64, u16)>>,
+    c2_seen: HashSet<String>,
     dns_watch: Vec<String>,
 }
 
 impl Detector {
     pub fn new(dns_watch: Vec<String>) -> Self {
-        Detector { decoy_hits: HashMap::new(), dns_watch }
+        Detector { dns_watch, ..Default::default() }
     }
 
     /// Turns one event into at most one grounded finding using fixed rules.
@@ -26,19 +31,27 @@ impl Detector {
             EventKind::OpenPort => risky_port(ev),
             EventKind::DnsQuery => self.on_dns(ev),
             EventKind::CameraRisk => Some(camera_finding(ev)),
+            EventKind::ArpSpoof => Some(arp_finding(ev)),
             EventKind::DeviceSeen => None,
         }
     }
 
-    fn on_dns(&self, ev: &Event) -> Option<Finding> {
+    fn on_dns(&mut self, ev: &Event) -> Option<Finding> {
         let domain = &ev.dst;
-        let hit = self.dns_watch.iter().find(|w| domain.contains(w.as_str()))?;
-        Some(Finding::new(
-            Level::Fix,
-            format!("{} looked up a watched domain", ev.src),
-            ev.src.clone(),
-            vec![format!("{} asked DNS for {domain} (matches watch: {hit}).", ev.src)],
-        ))
+        if let Some(hit) = self.dns_watch.iter().find(|w| domain.contains(w.as_str())) {
+            return Some(Finding::new(
+                Level::Fix,
+                format!("{} looked up a watched domain", ev.src),
+                ev.src.clone(),
+                vec![format!("{} asked DNS for {domain} (matches watch: {hit}).", ev.src)],
+            ));
+        }
+        if let Some((level, title, evidence)) = dns_c2(domain) {
+            if self.c2_seen.insert(domain.clone()) {
+                return Some(Finding::new(level, title, domain.clone(), evidence));
+            }
+        }
+        None
     }
 
     fn on_decoy(&mut self, ev: &Event) -> Finding {
@@ -47,11 +60,23 @@ impl Detector {
         hits.retain(|&t| ev.ts - t <= TEMPO_WINDOW);
         let rapid = hits.len() >= TEMPO_HITS;
 
+        let distinct = if let Some(port) = ev.dst.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()) {
+            let seen = self.scan_ports.entry(ev.src.clone()).or_default();
+            seen.push((ev.ts, port));
+            seen.retain(|&(t, _)| ev.ts - t <= SCAN_WINDOW);
+            seen.iter().map(|&(_, p)| p).collect::<HashSet<u16>>().len()
+        } else {
+            0
+        };
+
         let mut evidence = vec![
             format!("{} touched a decoy that no real device should reach.", ev.src),
             ev.detail.clone(),
         ];
-        if rapid {
+        if distinct >= SCAN_PORTS {
+            evidence.push(format!("{} hit {distinct} different decoy ports in under {SCAN_WINDOW}s — a port scan, how an attacker maps your network.", ev.src));
+            Finding::new(Level::Act, format!("{} is scanning your network", ev.src), ev.src.clone(), evidence)
+        } else if rapid {
             evidence.push(format!("{} decoy touches in under {TEMPO_WINDOW}s — machine-paced, not a person.", hits.len()));
             Finding::new(Level::Act, format!("{} is probing your network automatically", ev.src), ev.src.clone(), evidence)
         } else {
@@ -87,4 +112,88 @@ fn risky_port(ev: &Event) -> Option<Finding> {
         ev.src.clone(),
         vec![format!("Port {port} is open on {}: {what}.", ev.src)],
     ))
+}
+
+/// Flags DNS names that look like command-and-control: oversized or deeply
+/// nested names (data smuggled out over DNS), and high-entropy registrable names
+/// (auto-generated domains malware uses to find its controller).
+fn dns_c2(domain: &str) -> Option<(Level, String, Vec<String>)> {
+    let d = domain.trim_end_matches('.');
+    if d.len() < 8 || d.ends_with(".arpa") {
+        return None;
+    }
+    let labels: Vec<&str> = d.split('.').collect();
+    let longest = labels.iter().map(|l| l.len()).max().unwrap_or(0);
+    if d.len() > 80 || labels.len() > 7 || longest > 40 {
+        return Some((
+            Level::Fix,
+            format!("Possible DNS tunneling: {d}"),
+            vec![
+                format!("{d} is an unusually large DNS name ({} characters, {} labels).", d.len(), labels.len()),
+                "Oversized or deeply nested lookups are how data is smuggled out over DNS.".into(),
+            ],
+        ));
+    }
+    let reg = labels.get(labels.len().checked_sub(2)?)?;
+    if reg.len() >= 14 && entropy(reg) >= 3.8 {
+        return Some((
+            Level::Look,
+            format!("Unusual domain: {d}"),
+            vec![
+                format!("The name \"{reg}\" looks machine-generated (high-entropy), not a word a person would register."),
+                "Malware reaches auto-generated domains like this to find its controller.".into(),
+            ],
+        ));
+    }
+    None
+}
+
+/// Shannon entropy of a label, in bits per character, to spot machine-made names.
+fn entropy(s: &str) -> f64 {
+    let mut counts: HashMap<char, u32> = HashMap::new();
+    for c in s.chars() {
+        *counts.entry(c).or_insert(0) += 1;
+    }
+    let n = s.chars().count() as f64;
+    counts
+        .values()
+        .map(|&c| {
+            let p = c as f64 / n;
+            -p * p.log2()
+        })
+        .sum()
+}
+
+/// A sign of ARP spoofing reported by the ARP watch.
+fn arp_finding(ev: &Event) -> Finding {
+    Finding::new(
+        Level::Act,
+        "Possible ARP spoofing on your network",
+        ev.src.clone(),
+        vec![
+            ev.detail.clone(),
+            "A device claiming an address that is not its own is a classic man-in-the-middle move.".into(),
+        ],
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dns_c2, entropy};
+    use crate::model::Level;
+
+    #[test]
+    fn flags_dns_tunneling() {
+        let long = format!("{}.exfil.example.com", "a".repeat(60));
+        assert!(matches!(dns_c2(&long), Some((Level::Fix, _, _))));
+        assert!(dns_c2("www.google.com").is_none());
+        assert!(dns_c2("1.0.0.127.in-addr.arpa").is_none());
+    }
+
+    #[test]
+    fn flags_high_entropy_domains() {
+        assert!(matches!(dns_c2("x7k2q9z4w1p8mv3b.com"), Some((Level::Look, _, _))));
+        assert!(dns_c2("cloudflare.com").is_none());
+        assert!(entropy("aaaa") < entropy("abcd"));
+    }
 }

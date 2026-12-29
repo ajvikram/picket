@@ -65,3 +65,7 @@ honeypot_ports = [23, 80, 2323, 5555]
 # Push a summary (devices, lookups, blocked, findings) to the webhook every N
 # hours. Needs [notify].
 # digest_hours = 168
+
+# Watch the ARP cache for spoofing (gateway impersonation). On by default;
+# set false to turn it off.
+# arp_watch = true

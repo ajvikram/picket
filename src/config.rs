@@ -42,6 +42,9 @@ pub struct Config {
     /// Run picket's own DNS forwarder so devices pointed at it are logged.
     #[serde(default)]
     pub dns_serve: bool,
+    /// Watch the ARP cache for spoofing (gateway impersonation). On by default.
+    #[serde(default = "default_true")]
+    pub arp_watch: bool,
     #[serde(default = "default_dns_port")]
     pub dns_port: u16,
     /// Address the DNS forwarder binds. Default all interfaces; set it to this
@@ -63,6 +66,10 @@ pub struct Config {
     /// Send a summary to the webhook every this-many hours (needs [notify]).
     #[serde(default)]
     pub digest_hours: Option<u64>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_dns_port() -> u16 {
@@ -130,6 +137,7 @@ impl Default for Config {
             dns_block: Vec::new(),
             dns_block_file: None,
             dns_serve: false,
+            arp_watch: true,
             dns_port: default_dns_port(),
             dns_bind: default_dns_bind(),
             dns_upstream: default_dns_upstream(),
