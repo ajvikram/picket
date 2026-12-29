@@ -42,118 +42,162 @@ const PAGE: &str = r##"<!doctype html>
 <meta name="viewport" content="width=device-width">
 <title>Picket</title>
 <style>
-:root{
-  --bg:#0e0f1e;--panel:#191c33;--panel2:#20244180;--ink:#eef0ff;--soft:#9aa0c8;
-  --calm:#59e3a7;--look:#7cc4ff;--fix:#ffb020;--act:#ff5160;--line:#2a2f55;--accent:var(--calm);
-}
+:root{color-scheme:dark;--sky:#2b1a3f;--hill:#352150;--ground:#1c102a;--wall:#5b3b72;--wall2:#474182;--roof:#7a4a86;
+ --lit:#ffe9bd;--lit-ink:#4a2b16;--dark:#1d1030;--dark-ink:#a493bb;--act:#ff4b2b;--fix:#ff9d2e;--look:#a9d6ff;
+ --ink:#fff;--soft:#cbbcdc;--paper:#fff;--paper-ink:#2b1a3f;--paper-soft:#6a5a7d;--paper-line:#e4dcec;--w:46px}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;min-height:100vh;background:radial-gradient(1200px 600px at 50% -10%,#1b1f42 0,transparent 60%),var(--bg);
-  color:var(--ink);font:16px/1.5 ui-rounded,"SF Pro Rounded","Segoe UI",system-ui,sans-serif}
-.wrap{max-width:960px;margin:0 auto;padding:clamp(18px,4vw,36px) clamp(14px,4vw,28px) 56px}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse 60% 13rem at 20% 100%,var(--hill) 99%,transparent),radial-gradient(ellipse 55% 16rem at 84% 100%,var(--hill) 99%,transparent),var(--sky);
+ color:var(--ink);font:16px/1.5 ui-rounded,"SF Pro Rounded","Segoe UI Variable Text",system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3,p{margin:0}
-.top{display:grid;grid-template-columns:auto 1fr;gap:18px;align-items:center}
-.emblem{width:84px;height:84px;flex:none}
-.emblem .pulse{animation:pulse 2.6s ease-in-out infinite}
-@keyframes pulse{0%,100%{opacity:.25}50%{opacity:.7}}
-@media(prefers-reduced-motion:reduce){.emblem .pulse{animation:none}}
-.pill{display:inline-flex;align-items:center;gap:.45rem;font-size:.78rem;font-weight:700;text-transform:uppercase;
-  letter-spacing:.06em;color:var(--accent)}
-.dot{width:.55rem;height:.55rem;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)}
-h1{font-size:clamp(1.5rem,4vw,2.2rem);line-height:1.1;letter-spacing:-.02em}
-.lead{color:var(--soft);margin-top:.2rem}
-.tabs{display:flex;gap:.3rem;background:var(--panel);border-radius:.8rem;padding:.3rem;margin:22px 0 18px;overflow:auto}
-.tabs button{flex:1;white-space:nowrap;padding:.5rem .8rem;border:0;background:none;color:var(--soft);font:inherit;
-  font-weight:650;border-radius:.6rem;cursor:pointer;min-height:40px}
-.tabs button[aria-selected=true]{background:var(--line);color:#fff}
-.tabs .n{font-size:.78rem;color:var(--soft);margin-left:.3rem}
+.wide{max-width:1180px;margin:0 auto;padding:clamp(18px,3.5vw,40px) clamp(16px,4vw,36px) 60px}
+header{display:flex;flex-wrap:wrap;gap:.4rem 1.5rem;align-items:baseline;justify-content:space-between}
+.pill{font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--accent,var(--look))}
+h1{font-size:clamp(1.7rem,4vw,2.6rem);line-height:1.08;letter-spacing:-.02em;font-weight:750}
+.lead{color:var(--soft);margin-top:.3rem;width:100%}
+.bar{display:flex;flex-wrap:wrap;gap:.8rem 1.4rem;align-items:center;margin:20px 0 18px}
+.tabs{display:flex;gap:.25rem;background:var(--dark);border-radius:.8rem;padding:.25rem;overflow:auto}
+.tabs button{padding:.45rem .9rem;border:0;background:none;color:var(--soft);font:inherit;font-weight:650;border-radius:.6rem;cursor:pointer;min-height:38px;white-space:nowrap}
+.tabs button[aria-selected=true]{background:var(--wall);color:#fff}
+.tabs .n{opacity:.7;font-size:.82rem;margin-left:.25rem}
+.key{display:flex;flex-wrap:wrap;gap:.3rem 1rem;color:var(--soft);font-size:.86rem}
+.key span{display:flex;align-items:center;gap:.4rem}.key i{width:.9rem;height:.9rem;border-radius:.25rem;box-shadow:0 0 0 1px #ffffff40}
+button:focus-visible{outline:3px solid var(--look);outline-offset:3px}
 section[hidden]{display:none}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px;margin-bottom:18px}
-.tile{background:var(--panel);border-radius:14px;padding:14px 16px}
-.tile b{font-size:1.7rem;display:block;line-height:1.1}
-.tile span{color:var(--soft);font-size:.86rem}
-.tile.act b{color:var(--act)}.tile.fix b{color:var(--fix)}
-.traps{display:flex;flex-wrap:wrap;gap:.45rem;margin-bottom:8px}
-.trap{display:inline-flex;align-items:center;gap:.35rem;background:var(--panel);border:1px solid var(--line);
-  border-radius:999px;padding:.3rem .65rem;font-size:.84rem;color:var(--soft)}
-.trap i{width:.45rem;height:.45rem;border-radius:50%;background:var(--calm);box-shadow:0 0 8px var(--calm)}
-.row{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;background:var(--panel);
-  border-radius:12px;padding:12px 14px;margin-bottom:8px;border-left:4px solid transparent}
-.row.look{border-color:var(--look)}.row.fix{border-color:var(--fix)}.row.act{border-color:var(--act)}
-.row .k{font-weight:650;overflow-wrap:anywhere}
-.row .sub{color:var(--soft);font-size:.86rem}
-.row .ip{color:var(--soft);font-variant-numeric:tabular-nums;font-size:.9rem}
-.flag{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;padding:.2rem .5rem;border-radius:999px}
-.flag.look{background:#13324d;color:var(--look)}.flag.fix{background:#3a2a07;color:var(--fix)}.flag.act{background:#3a0f16;color:var(--act)}
-.bar{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;margin-bottom:7px}
-.bar .track{height:22px;border-radius:6px;background:var(--panel);overflow:hidden}
-.bar .fill{height:100%;background:linear-gradient(90deg,#3a4bd8,#7cc4ff);border-radius:6px;min-width:3px}
-.bar .dom{position:relative;padding:0 10px;line-height:22px;overflow-wrap:anywhere;font-size:.9rem}
-.bar .c{color:var(--soft);font-variant-numeric:tabular-nums;font-size:.9rem}
-.feed{display:grid;gap:4px;margin-top:10px}
-.feed div{display:grid;grid-template-columns:auto 1fr auto;gap:10px;color:var(--soft);font-size:.9rem;padding:4px 0;border-top:1px solid var(--line)}
-.feed .d{color:var(--ink);overflow-wrap:anywhere}
-.card{background:var(--panel);border-radius:14px;padding:15px 17px;margin-bottom:12px;border-left:5px solid var(--look)}
+.street{display:flex;flex-wrap:wrap;gap:1.6rem;align-items:end}
+.house{flex:1 1 20rem;max-width:46rem;display:flex;flex-direction:column}
+.roof{height:4.8rem;margin-inline:-.55rem;background:var(--roof);clip-path:polygon(14% 0,86% 0,100% 100%,0 100%);display:grid;place-content:center;text-align:center;line-height:1.2}
+.roof h2{font-size:1.1rem;font-weight:700}.roof p{font-size:.85rem;color:#efe4f8}
+.wall{background:var(--wall);padding:1rem 1rem 1rem;display:grid;gap:.8rem;border-radius:0 0 .4rem .4rem}
+.floor{display:grid;grid-template-columns:6.2rem minmax(0,1fr);gap:.7rem;align-items:start}
+.floor h3{font-size:.82rem;font-weight:600;line-height:1.2;color:#efe4f8;padding-top:.7rem}
+.panes{display:flex;flex-wrap:wrap;gap:.5rem}
+.pane{position:relative;width:var(--w);height:var(--w);border-radius:.45rem;background:var(--lit);color:var(--lit-ink);display:grid;place-items:center;transition:transform .12s}
+.pane:hover{transform:translateY(-2px)}
+.pane svg{width:1.55rem;height:1.55rem}
+.pane.look{background:var(--look);color:#14304a}.pane.fix{background:var(--fix);color:#3a1c00}.pane.act{background:var(--act);color:#fff}
+.pane.act::after,.pane.fix::after{content:"!";position:absolute;top:-.45rem;right:-.45rem;width:1.25rem;height:1.25rem;border-radius:50%;background:#fff;color:#b3240a;font:800 .85rem/1.25rem system-ui;text-align:center}
+#tip{position:fixed;z-index:3;translate:-50% -100%;background:#fff;color:var(--paper-ink);font-size:.86rem;font-weight:650;line-height:1.25;padding:.35rem .6rem;border-radius:.5rem;pointer-events:none;max-width:16rem;text-align:center}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-top:18px}
+.tile{background:var(--wall2);border-radius:14px;padding:13px 16px}
+.tile b{font-size:1.7rem;display:block;line-height:1.1}.tile span{color:#d8cfe8;font-size:.86rem}
+.tile.act b{color:#ffd0c6}.tile.fix b{color:#ffe0ab}
+.traps{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:14px}
+.trap{display:inline-flex;align-items:center;gap:.35rem;background:var(--wall2);border-radius:999px;padding:.3rem .7rem;font-size:.84rem;color:#d8cfe8}
+.trap i{width:.45rem;height:.45rem;border-radius:50%;background:#8ef0bf;box-shadow:0 0 8px #8ef0bf}
+.devlist{display:grid;gap:.5rem;margin-top:1.4rem}
+.dev{display:grid;grid-template-columns:var(--w) 1fr auto;gap:.8rem;align-items:center;background:var(--wall2);border-radius:12px;padding:.5rem .7rem}
+.dev .pane{pointer-events:none}.dev b{overflow-wrap:anywhere}.dev .sub{color:#cdbfe4;font-size:.85rem}
+.flag{font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;padding:.18rem .5rem;border-radius:999px}
+.flag.look{background:#13324d;color:var(--look)}.flag.fix{background:#4a2f07;color:var(--fix)}.flag.act{background:#4a130c;color:#ff9f90}
+.dombar{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;margin-bottom:7px}
+.track{height:24px;border-radius:7px;background:var(--wall2);overflow:hidden}
+.fill{height:100%;background:linear-gradient(90deg,var(--roof2),#8fa0ff);border-radius:7px;min-width:4px}
+.dom{position:relative;padding:0 11px;line-height:24px;overflow-wrap:anywhere;font-size:.9rem;color:#fff}
+.c{color:var(--soft);font-variant-numeric:tabular-nums}
+.feed{display:grid;gap:3px;margin-top:12px}
+.feed div{display:grid;grid-template-columns:auto 1fr auto;gap:10px;color:var(--soft);font-size:.9rem;padding:5px 0;border-top:1px solid #ffffff14}
+.feed .d{color:#fff;overflow-wrap:anywhere}.feed .ip{font-variant-numeric:tabular-nums}
+.card{background:var(--paper);color:var(--paper-ink);border-radius:14px;padding:15px 17px;margin-bottom:12px;border-left:6px solid var(--look);color-scheme:light}
 .card.fix{border-color:var(--fix)}.card.act{border-color:var(--act)}
-.card .lvl{font-size:.74rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--look)}
-.card.fix .lvl{color:var(--fix)}.card.act .lvl{color:var(--act)}
-.card h3{font-size:1.05rem;margin:.2rem 0 .4rem;overflow-wrap:anywhere}
-.card .ex{margin-bottom:.4rem}.card .ev{color:var(--soft);font-size:.9rem;display:grid;gap:.15rem}
-.empty{background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:20px;color:var(--soft)}
-.empty b{color:var(--ink)}
-.note{color:var(--soft);font-size:.85rem;margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.card .lvl{font-size:.74rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#2a6496}
+.card.fix .lvl{color:#8a4a00}.card.act .lvl{color:#b3240a}
+.card h3{font-size:1.08rem;margin:.2rem 0 .45rem;overflow-wrap:anywhere}
+.card .ex{margin-bottom:.45rem}.card .ev,.card .ev *{color:var(--paper-soft)}.card .ev{font-size:.92rem;display:grid;gap:.15rem}
+.empty{background:#ffffff12;border:1px dashed var(--soft);border-radius:14px;padding:20px;color:var(--soft)}
+.empty b{color:#fff}
+h3.sec{margin:1.3rem 0 .6rem;font-size:1.05rem}
+.note{color:var(--soft);font-size:.85rem;margin-top:26px;border-top:1px solid #ffffff20;padding-top:14px}
 body[data-state=look]{--accent:var(--look)}body[data-state=fix]{--accent:var(--fix)}body[data-state=act]{--accent:var(--act)}
 </style>
-<div class="wrap">
-  <div class="top">
-    <svg class="emblem" viewBox="0 0 120 120" fill="none" aria-hidden="true">
-      <circle class="pulse" cx="60" cy="60" r="54" stroke="var(--accent)" stroke-width="1.5" opacity=".4"/>
-      <circle cx="60" cy="60" r="38" stroke="var(--line)" stroke-width="1.5"/>
-      <path d="M48 62v-9l12-9 12 9v9a2 2 0 0 1-2 2H50a2 2 0 0 1-2-2z" fill="var(--panel)" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
-    </svg>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<g id="i-tv" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="1.5"/><path d="M8 20.5h8"/></g>
+<g id="i-camera" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5 16 5l2 6.5-12 3.6z"/><path d="M9 14.4V18H4.5M18.5 7l2 .5"/></g>
+<g id="i-computer" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="5" width="15" height="10" rx="1.5"/><path d="M2.5 19h19"/></g>
+<g id="i-plug" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></g>
+<g id="i-wifi" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10a12 12 0 0 1 17 0M6.8 13.4a7.4 7.4 0 0 1 10.4 0M10 16.7a3 3 0 0 1 4 0M12 19.5h.01"/></g>
+<g id="i-unknown" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 9a3.5 3.5 0 1 1 5 3.2c-1 .5-1.5 1.1-1.5 2.3M12 18.5h.01"/></g>
+</defs></svg>
+<div class="wide">
+  <header>
     <div>
-      <div class="pill"><span class="dot"></span><span id="pill">Watching</span></div>
+      <div class="pill" id="pill">Watching</div>
       <h1 id="title">Starting…</h1>
-      <p class="lead" id="sub"></p>
     </div>
-  </div>
-  <div class="tabs" role="tablist">
-    <button role="tab" data-tab="overview" aria-selected="true">Overview</button>
-    <button role="tab" data-tab="devices">Devices<span class="n" id="n-dev"></span></button>
-    <button role="tab" data-tab="traffic">Traffic<span class="n" id="n-dns"></span></button>
-    <button role="tab" data-tab="threats">Threats<span class="n" id="n-thr"></span></button>
+    <p class="lead" id="sub"></p>
+  </header>
+  <div class="bar">
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="overview" aria-selected="true">Overview</button>
+      <button role="tab" data-tab="devices">Devices<span class="n" id="n-dev"></span></button>
+      <button role="tab" data-tab="traffic">Traffic<span class="n" id="n-dns"></span></button>
+      <button role="tab" data-tab="threats">Threats<span class="n" id="n-thr"></span></button>
+    </div>
+    <div class="key">
+      <span><i style="background:var(--lit)"></i>normal</span>
+      <span><i style="background:var(--look)"></i>look</span>
+      <span><i style="background:var(--fix)"></i>fix</span>
+      <span><i style="background:var(--act)"></i>open to anyone</span>
+    </div>
   </div>
   <section id="overview"></section>
   <section id="devices" hidden></section>
   <section id="traffic" hidden></section>
   <section id="threats" hidden></section>
-  <div class="note">Picket watches your network from one place: the devices on it, where they reach out, and anyone touching a decoy. It changes nothing and reads no passwords.</div>
+  <div class="note">One view of your home network: the devices on it, where they reach out, and anyone touching a decoy. Picket changes nothing and reads no passwords.</div>
 </div>
+<svg id="tip-holder" style="display:none"></svg>
+<div id="tip" hidden></div>
 <script>
 {
 const key = new URLSearchParams(location.search).get('k') || '';
 const words={look:"Take a look",fix:"Fix when you can",act:"Do this now"};
 const rank={look:0,fix:1,act:2};
-let tab = "overview";
+const floors=[
+ ["TVs and boxes",{"Streaming box / Android":"tv"}],
+ ["Cameras",{"Camera":"camera"}],
+ ["Computers",{"Computer or server":"computer"}],
+ ["Routers and web",{"Web device or router":"wifi"}],
+ ["Smart home",{"Device with Telnet":"plug"}],
+ ["Other",{"Device":"unknown"}],
+];
+const floorOf=k=>floors.find(f=>f[1][k])||floors.at(-1);
+const iconOf=k=>floorOf(k)[1][k]||"unknown";
+let tab="overview";
 const el=(t,c,txt)=>{const n=document.createElement(t);if(c)n.className=c;if(txt!=null)n.textContent=txt;return n;};
-const ago=ts=>{if(!ts)return"";const s=Math.max(0,Math.floor(Date.now()/1000)-ts);
-  if(s<60)return"just now";if(s<3600)return Math.floor(s/60)+"m ago";if(s<86400)return Math.floor(s/3600)+"h ago";return Math.floor(s/86400)+"d ago";};
+const ago=ts=>{if(!ts)return"";const s=Math.max(0,Math.floor(Date.now()/1000)-ts);if(s<60)return"just now";if(s<3600)return Math.floor(s/60)+"m ago";if(s<86400)return Math.floor(s/3600)+"h ago";return Math.floor(s/86400)+"d ago";};
+function icon(name){const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg"),use=document.createElementNS(ns,"use");svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");use.setAttribute("href","#i-"+name);svg.append(use);return svg;}
 
 for(const b of document.querySelectorAll('.tabs button')){
-  b.onclick=()=>{tab=b.dataset.tab;
-    for(const x of document.querySelectorAll('.tabs button'))x.setAttribute('aria-selected',String(x===b));
-    for(const id of ['overview','devices','traffic','threats'])document.getElementById(id).hidden=(id!==tab);
-  };
+  b.onclick=()=>{tab=b.dataset.tab;for(const x of document.querySelectorAll('.tabs button'))x.setAttribute('aria-selected',String(x===b));
+    for(const id of ['overview','devices','traffic','threats'])document.getElementById(id).hidden=(id!==tab);};
+}
+
+function pane(v){
+  const says=[v.kind,v.ip,v.ports&&v.ports.length?"ports "+v.ports.join(", "):"",v.level?words[v.level]:""].filter(Boolean).join(" · ");
+  const p=el("div","pane "+(v.level||""));p.setAttribute("aria-label",says);p.append(icon(iconOf(v.kind)));return p;
+}
+
+function house(devices){
+  const wrap=el("div","street");
+  const h=el("section","house");
+  h.append((()=>{const r=el("div","roof");r.append(el("h2",null,"Your network"),el("p",null,devices.length+(devices.length===1?" device":" devices")));return r;})());
+  const wall=el("div","wall");
+  if(!devices.length){wall.append(el("p",null,"No devices listed yet."));}
+  floors.forEach(f=>{
+    const here=devices.filter(d=>floorOf(d.kind)===f).sort((a,b)=>(rank[b.level]??-1)-(rank[a.level]??-1)||a.ip.localeCompare(b.ip,undefined,{numeric:true}));
+    if(here.length){const fl=el("div","floor");fl.append(el("h3",null,f[0]));const ps=el("div","panes");here.forEach(d=>ps.append(pane(d)));fl.append(ps);wall.append(fl);}
+  });
+  h.append(wall);wrap.append(h);return wrap;
 }
 
 function header(s){
   const worst=s.findings.reduce((w,f)=>Math.max(w,rank[f.level]??0),-1);
-  const level=["look","fix","act"][worst]||"";
-  document.body.dataset.state=level;
+  const level=["look","fix","act"][worst]||"";document.body.dataset.state=level;
   document.getElementById("pill").textContent=level?words[level]:"All quiet";
-  const t=document.getElementById("title"),sub=document.getElementById("sub");
   const act=s.findings.filter(f=>f.level==="act").length;
+  const t=document.getElementById("title"),sub=document.getElementById("sub");
   if(!s.findings.length){t.textContent="All quiet at home";sub.textContent=s.devices.length+" devices on your network, "+(s.dns?s.dns.total:0)+" lookups seen.";}
-  else if(act){t.textContent=act+(act===1?" thing needs you now":" things need you now");sub.textContent="Start on the Threats tab.";}
+  else if(act){t.textContent=act+(act===1?" thing needs you now":" things need you now");sub.textContent="See the Threats tab.";}
   else{t.textContent=s.findings.length+" things to look at";sub.textContent="See the Threats tab.";}
   document.getElementById("n-dev").textContent=s.devices.length?" "+s.devices.length:"";
   document.getElementById("n-dns").textContent=(s.dns&&s.dns.total)?" "+s.dns.total:"";
@@ -162,74 +206,58 @@ function header(s){
 
 function overview(s){
   const o=document.getElementById("overview");o.textContent="";
-  const act=s.findings.filter(f=>f.level==="act").length, fix=s.findings.filter(f=>f.level==="fix").length;
-  const tiles=el("div","tiles");
-  const tile=(cls,n,label)=>{const d=el("div","tile "+cls);d.append(Object.assign(el("b"),{textContent:n}),el("span",null,label));return d;};
-  tiles.append(tile("",s.devices.length,"devices"),tile("",s.dns?s.dns.total:0,"DNS lookups"),
-    tile(act?"act":"",act,"need you now"),tile(fix?"fix":"",fix,"to fix"));
+  o.append(house(s.devices));
+  const act=s.findings.filter(f=>f.level==="act").length,fix=s.findings.filter(f=>f.level==="fix").length;
+  const tiles=el("div","tiles");const tile=(cls,n,label)=>{const d=el("div","tile "+cls);d.append(Object.assign(el("b"),{textContent:n}),el("span",null,label));return d;};
+  tiles.append(tile("",s.devices.length,"devices"),tile("",s.dns?s.dns.total:0,"DNS lookups"),tile(act?"act":"",act,"need you now"),tile(fix?"fix":"",fix,"to fix"));
   o.append(tiles);
-  const traps=el("div","traps");
-  (s.traps||[]).forEach(p=>{const x=el("span","trap");x.append(el("i"),document.createTextNode("decoy on port "+p));traps.appendChild(x);});
-  if((s.traps||[]).length){const w=el("span","trap");w.append(document.createTextNode("watching since "+ago(s.since)));traps.appendChild(w);}
+  const traps=el("div","traps");(s.traps||[]).forEach(p=>{const x=el("span","trap");x.append(el("i"),document.createTextNode("decoy on port "+p));traps.append(x);});
+  if((s.traps||[]).length){const w=el("span","trap");w.append(document.createTextNode("watching since "+ago(s.since)));traps.append(w);}
   o.append(traps);
-  if(!s.findings.length){const e=el("div","empty");
-    e.append(Object.assign(el("b"),{textContent:"Nothing needs you. "}),document.createTextNode("Devices, traffic and decoys all look normal."));
-    o.append(e);}
 }
 
 function devices(s){
   const d=document.getElementById("devices");d.textContent="";
   if(!s.devices.length){const e=el("div","empty");e.append(Object.assign(el("b"),{textContent:"No devices yet. "}),document.createTextNode("Set scan_cidr so picket lists your network, or this host can't scan (macOS blocks it)."));d.append(e);return;}
-  const list=[...s.devices].sort((a,b)=>(rank[b.level]??-1)-(rank[a.level]??-1)||a.ip.localeCompare(b.ip,undefined,{numeric:true}));
-  list.forEach(v=>{
-    const r=el("div","row "+(v.level||""));
-    r.append(el("div","k",v.kind));
-    const mid=el("div");mid.append(el("div","ip",v.ip));
-    if(v.ports&&v.ports.length)mid.append(el("div","sub","open ports: "+v.ports.join(", ")));
-    r.append(mid);
-    r.append(v.level?el("span","flag "+v.level,words[v.level]):el("span","sub",ago(v.last)));
-    d.append(r);
+  d.append(house(s.devices));
+  const list=el("div","devlist");
+  [...s.devices].sort((a,b)=>(rank[b.level]??-1)-(rank[a.level]??-1)||a.ip.localeCompare(b.ip,undefined,{numeric:true})).forEach(v=>{
+    const row=el("div","dev");row.append(pane(v));
+    const mid=el("div");mid.append(Object.assign(el("b"),{textContent:v.kind}));
+    mid.append(el("div","sub",v.ip+(v.ports&&v.ports.length?"  ·  ports "+v.ports.join(", "):"")));
+    row.append(mid);row.append(v.level?el("span","flag "+v.level,words[v.level]):el("span","sub",ago(v.last)));
+    list.append(row);
   });
+  d.append(list);
 }
 
 function traffic(s){
   const t=document.getElementById("traffic");t.textContent="";
   const dns=s.dns||{total:0,top:[],recent:[]};
-  if(!dns.total){const e=el("div","empty");e.append(Object.assign(el("b"),{textContent:"No DNS yet. "}),document.createTextNode("Turn on picket's DNS in config (dns_serve) and point your devices' DNS at this box to see where they reach out."));t.append(e);return;}
-  t.append(el("h3",null,"Most-looked-up domains"));
+  if(!dns.total){const e=el("div","empty");e.append(Object.assign(el("b"),{textContent:"No DNS yet. "}),document.createTextNode("Turn on picket's DNS (dns_serve) and point your devices' DNS at this box to see where they reach out."));t.append(e);return;}
+  t.append(el("h3","sec","Most-looked-up domains"));
   const max=Math.max(1,...dns.top.map(x=>x.count));
-  dns.top.forEach(x=>{
-    const b=el("div","bar");
-    const track=el("div","track");const fill=el("div","fill");fill.style.width=(x.count/max*100)+"%";
-    const dom=el("div","dom",x.domain);fill.append(dom);track.append(fill);
-    b.append(track,el("div","c",String(x.count)));t.append(b);
-  });
-  t.append(el("h3",{},"Recent lookups"));
-  const feed=el("div","feed");
-  (dns.recent||[]).forEach(l=>{const row=el("div");row.append(el("span","ip",l.client),el("span","d",l.domain),el("span",null,ago(l.ts)));feed.append(row);});
+  dns.top.forEach(x=>{const b=el("div","dombar");const track=el("div","track");const fill=el("div","fill");fill.style.width=(x.count/max*100)+"%";fill.append(el("div","dom",x.domain));track.append(fill);b.append(track,el("div","c",String(x.count)));t.append(b);});
+  t.append(el("h3","sec","Recent lookups"));
+  const feed=el("div","feed");(dns.recent||[]).forEach(l=>{const row=el("div");row.append(el("span","ip",l.client),el("span","d",l.domain),el("span",null,ago(l.ts)));feed.append(row);});
   t.append(feed);
 }
 
 function threats(s){
   const t=document.getElementById("threats");t.textContent="";
   if(!s.findings.length){const e=el("div","empty");e.append(Object.assign(el("b"),{textContent:"No threats. "}),document.createTextNode("Nothing has touched a decoy or opened a risky door."));t.append(e);return;}
-  [...s.findings].sort((a,b)=>(b.ts||0)-(a.ts||0)).forEach(f=>{
-    const c=el("div","card "+f.level);
-    c.append(el("div","lvl",words[f.level]),el("h3",null,f.title));
-    if(f.explain)c.append(el("div","ex",f.explain));
-    const ev=el("div","ev");(f.evidence||[]).forEach(e=>ev.append(el("div",null,"• "+e)));
-    c.append(ev);t.append(c);
-  });
+  [...s.findings].sort((a,b)=>(b.ts||0)-(a.ts||0)).forEach(f=>{const c=el("div","card "+f.level);c.append(el("div","lvl",words[f.level]),el("h3",null,f.title));if(f.explain)c.append(el("div","ex",f.explain));const ev=el("div","ev");(f.evidence||[]).forEach(e=>ev.append(el("div",null,"• "+e)));c.append(ev);t.append(c);});
 }
 
-function render(s){
-  s.findings=s.findings||[];s.devices=s.devices||[];
-  header(s);overview(s);devices(s);traffic(s);threats(s);
-}
+const tip=document.getElementById("tip");
+function showName(e){const at=e.target.closest?.(".pane[aria-label]");tip.hidden=!at||e.type==="focusout";if(tip.hidden)return;const box=at.getBoundingClientRect();tip.textContent=at.getAttribute("aria-label");tip.style.left=Math.min(innerWidth-130,Math.max(130,box.left+box.width/2))+"px";tip.style.top=box.top-8+"px";}
+for(const k of ["pointerover","focusin","focusout"])document.addEventListener(k,showName);
+addEventListener("scroll",()=>tip.hidden=true,true);
+
+function render(s){s.findings=s.findings||[];s.devices=s.devices||[];header(s);overview(s);devices(s);traffic(s);threats(s);}
 
 let timer;
-async function tick(){
-  clearTimeout(timer);
+async function tick(){clearTimeout(timer);
   try{const s=await (await fetch("/state",{headers:{"X-Picket-Key":key}})).json();render(s);}
   catch(e){document.getElementById("title").textContent="Picket has stopped";document.getElementById("sub").textContent="Start it again to watch your network.";}
   timer=setTimeout(tick,3000);
