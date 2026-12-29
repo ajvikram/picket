@@ -30,6 +30,7 @@ pub struct DeviceView {
     pub ports: Vec<u16>,
     pub level: Option<Level>,
     pub last: i64,
+    pub new: bool,
     pub lookups: u64,
     pub top: Vec<DomainCount>,
 }
@@ -76,7 +77,11 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
     let local: HashSet<String> = ["127.0.0.1".to_string(), "::1".to_string()]
         .into_iter()
         .chain(crate::model::own_ip().map(|ip| ip.to_string()))
+        .chain(cfg.ignore.iter().cloned())
         .collect();
+    let mut known = load_known();
+    let first_run = known.is_empty();
+    let mut fresh: HashSet<String> = HashSet::new();
 
     let mut devices: BTreeMap<String, Dev> = BTreeMap::new();
     let mut counts: HashMap<String, u64> = HashMap::new();
@@ -87,12 +92,26 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
     let mut findings: Vec<Finding> = Vec::new();
 
     while let Some(ev) = rx.recv().await {
+        let mut new_finding: Option<Finding> = None;
         match ev.kind {
             EventKind::DeviceSeen => {
                 let d = devices.entry(ev.dst.clone()).or_default();
                 d.last = ev.ts;
                 if !ev.detail.is_empty() {
                     d.name = ev.detail.clone();
+                }
+                if !known.contains(&ev.dst) {
+                    known.insert(ev.dst.clone());
+                    save_known(&known);
+                    if !first_run {
+                        fresh.insert(ev.dst.clone());
+                        new_finding = Some(Finding::new(
+                            Level::Look,
+                            format!("New device joined: {}", ev.dst),
+                            ev.dst.clone(),
+                            vec![format!("{} appeared on your network and was not here before.", ev.dst)],
+                        ));
+                    }
                 }
             }
             EventKind::OpenPort => {
@@ -132,7 +151,13 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
             }
         }
 
-        publish(&shared, &devices, &counts, &per_dev, &recent, total, blocked, &findings).await;
+        if let Some(f) = new_finding {
+            enforce(&cfg, &f).await;
+            findings.push(f);
+            added = true;
+        }
+
+        publish(&shared, &devices, &counts, &per_dev, &recent, total, blocked, &fresh, &findings).await;
         if added {
             save(&findings);
         }
@@ -159,7 +184,7 @@ async fn enforce(cfg: &Config, f: &Finding) {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &HashMap<String, u64>, per_dev: &HashMap<String, HashMap<String, u64>>, recent: &VecDeque<DnsLine>, total: u64, blocked: u64, findings: &[Finding]) {
+async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &HashMap<String, u64>, per_dev: &HashMap<String, HashMap<String, u64>>, recent: &VecDeque<DnsLine>, total: u64, blocked: u64, fresh: &HashSet<String>, findings: &[Finding]) {
     let mut worst: HashMap<&str, Level> = HashMap::new();
     for f in findings {
         let e = worst.entry(f.device.as_str()).or_insert(f.level);
@@ -184,6 +209,7 @@ async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &Hash
                 ports: d.ports.iter().copied().collect(),
                 level: worst.get(ip.as_str()).copied(),
                 last: d.last,
+                new: fresh.contains(ip),
                 lookups,
                 top,
             }
@@ -251,8 +277,27 @@ fn save(findings: &[Finding]) {
 }
 
 fn history_path() -> std::path::PathBuf {
+    data_dir().join("history.json")
+}
+
+fn data_dir() -> std::path::PathBuf {
     let base = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_else(|_| ".".into());
-    std::path::Path::new(&base).join(".picket").join("history.json")
+    std::path::Path::new(&base).join(".picket")
+}
+
+/// The set of device IPs seen before, so a genuinely new one can be flagged.
+fn load_known() -> HashSet<String> {
+    std::fs::read_to_string(data_dir().join("known.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn save_known(set: &HashSet<String>) {
+    if let Ok(json) = serde_json::to_vec(set) {
+        let _ = std::fs::create_dir_all(data_dir());
+        let _ = std::fs::write(data_dir().join("known.json"), json);
+    }
 }

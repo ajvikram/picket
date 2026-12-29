@@ -10,11 +10,11 @@ use tokio::sync::mpsc::Sender;
 /// lookup (which device asked for which domain), blocks anything on the
 /// blocklist (returns NXDOMAIN), and relays the rest to an upstream resolver.
 /// This feeds the Traffic view and gives ad/tracker/malware blocking.
-pub fn spawn(bind: String, port: u16, upstream: String, block: Arc<HashSet<String>>, tx: Sender<Event>) {
+pub fn spawn(bind: String, port: u16, upstream: String, doh: Option<String>, block: Arc<HashSet<String>>, tx: Sender<Event>) {
     tokio::spawn(async move {
         match upstream.parse::<SocketAddr>() {
             Ok(up) => {
-                if let Err(e) = serve(&bind, port, up, block, tx).await {
+                if let Err(e) = serve(&bind, port, up, doh, block, tx).await {
                     eprintln!("picket: dns forwarder on {bind}:{port} stopped: {e}");
                 }
             }
@@ -47,32 +47,47 @@ pub fn blocklist(inline: &[String], file: &Option<String>) -> HashSet<String> {
     set
 }
 
-async fn serve(bind: &str, port: u16, upstream: SocketAddr, block: Arc<HashSet<String>>, tx: Sender<Event>) -> anyhow::Result<()> {
+async fn serve(bind: &str, port: u16, upstream: SocketAddr, doh: Option<String>, block: Arc<HashSet<String>>, tx: Sender<Event>) -> anyhow::Result<()> {
     let sock = Arc::new(UdpSocket::bind((bind, port)).await?);
+    let doh = Arc::new(doh);
+    let http = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().unwrap_or_default();
     let mut buf = [0u8; 1500];
     loop {
-        let (n, client) = sock.recv_from(&mut buf).await?;
+        let (n, peer) = sock.recv_from(&mut buf).await?;
         let query = buf[..n].to_vec();
         let sock = sock.clone();
         let tx = tx.clone();
         let block = block.clone();
+        let doh = doh.clone();
+        let http = http.clone();
         tokio::spawn(async move {
             let domain = qname(&query);
             let blocked = domain.as_deref().map(|d| is_blocked(d, &block)).unwrap_or(false);
             if let Some(d) = &domain {
                 let detail = if blocked { "blocked" } else { "" };
-                let _ = tx.send(Event::new(EventKind::DnsQuery, client.ip().to_string(), d.clone(), detail)).await;
+                let _ = tx.send(Event::new(EventKind::DnsQuery, peer.ip().to_string(), d.clone(), detail)).await;
             }
             if blocked {
-                let _ = sock.send_to(&nxdomain(&query), client).await;
-            } else if let Ok(answer) = forward(&query, upstream).await {
-                let _ = sock.send_to(&answer, client).await;
+                let _ = sock.send_to(&nxdomain(&query), peer).await;
+            } else if let Ok(answer) = forward(&query, upstream, &doh, &http).await {
+                let _ = sock.send_to(&answer, peer).await;
             }
         });
     }
 }
 
-async fn forward(query: &[u8], upstream: SocketAddr) -> anyhow::Result<Vec<u8>> {
+async fn forward(query: &[u8], upstream: SocketAddr, doh: &Option<String>, http: &reqwest::Client) -> anyhow::Result<Vec<u8>> {
+    if let Some(url) = doh.as_deref() {
+        let resp = http
+            .post(url)
+            .header("content-type", "application/dns-message")
+            .header("accept", "application/dns-message")
+            .body(query.to_vec())
+            .send()
+            .await?
+            .error_for_status()?;
+        return Ok(resp.bytes().await?.to_vec());
+    }
     let sock = UdpSocket::bind("0.0.0.0:0").await?;
     sock.send_to(query, upstream).await?;
     let mut buf = vec![0u8; 1500];

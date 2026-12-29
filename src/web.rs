@@ -1,27 +1,57 @@
+use crate::config::Action;
 use crate::engine::Shared;
-use axum::extract::State as AxState;
+use crate::model::{Finding, Level};
+use axum::extract::{Query, State as AxState};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
+use serde::Deserialize;
 
 #[derive(Clone)]
 struct Ctx {
     shared: Shared,
     key: String,
+    action: Option<Action>,
 }
 
 /// Serves the homeowner dashboard and a JSON view of the current state. The data
 /// endpoint requires the secret key, so the page is safe to reach over the
 /// network; the page carries the key as ?k=KEY.
-pub async fn serve(bind: &str, shared: Shared, key: String) -> anyhow::Result<()> {
+pub async fn serve(bind: &str, shared: Shared, key: String, action: Option<Action>) -> anyhow::Result<()> {
     let app = Router::new()
         .route("/", get(index))
         .route("/state", get(state))
-        .with_state(Ctx { shared, key });
+        .route("/block", post(block))
+        .with_state(Ctx { shared, key, action });
     let listener = tokio::net::TcpListener::bind(bind).await?;
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+#[derive(Deserialize)]
+struct BlockReq {
+    ip: String,
+}
+
+/// Runs the configured enforcement command for one device, on the homeowner's
+/// click. Does nothing unless an [action] is set.
+async fn block(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(q): Query<BlockReq>) -> Response {
+    let given = headers.get("x-picket-key").and_then(|v| v.to_str().ok());
+    if !ctx.key.is_empty() && given != Some(ctx.key.as_str()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if q.ip.parse::<std::net::Ipv4Addr>().is_err() {
+        return (StatusCode::BAD_REQUEST, "bad ip").into_response();
+    }
+    let Some(action) = ctx.action.clone() else {
+        return (StatusCode::NOT_IMPLEMENTED, "no enforcement command configured").into_response();
+    };
+    let f = Finding::new(Level::Act, format!("Blocked {} by hand", q.ip), q.ip.clone(), vec![format!("You blocked {} from the dashboard.", q.ip)]);
+    match tokio::task::spawn_blocking(move || crate::action::run(&action.command, &f)).await {
+        Ok(Ok(())) => (StatusCode::OK, "blocked").into_response(),
+        _ => (StatusCode::INTERNAL_SERVER_ERROR, "block failed").into_response(),
+    }
 }
 
 async fn index() -> Html<&'static str> {
@@ -76,6 +106,7 @@ section[hidden]{display:none}
 .pane svg{width:1.55rem;height:1.55rem}
 .pane.look{background:var(--look);color:#14304a}.pane.fix{background:var(--fix);color:#3a1c00}.pane.act{background:var(--act);color:#fff}
 .pane.act::after,.pane.fix::after{content:"!";position:absolute;top:-.45rem;right:-.45rem;width:1.25rem;height:1.25rem;border-radius:50%;background:#fff;color:#b3240a;font:800 .85rem/1.25rem system-ui;text-align:center}
+.pane.new::before{content:"New";position:absolute;bottom:-.42rem;left:50%;translate:-50%;background:#fff;color:var(--paper-ink);font-size:.62rem;font-weight:700;line-height:1;padding:.12rem .3rem;border-radius:.3rem}
 #tip{position:fixed;z-index:3;translate:-50% -100%;background:#fff;color:var(--paper-ink);font-size:.86rem;font-weight:650;line-height:1.25;padding:.35rem .6rem;border-radius:.5rem;pointer-events:none;max-width:16rem;text-align:center}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-top:18px}
 .tile{background:var(--wall2);border-radius:14px;padding:13px 16px}
@@ -104,6 +135,7 @@ section[hidden]{display:none}
 .card.fix .lvl{color:#8a4a00}.card.act .lvl{color:#b3240a}
 .card h3{font-size:1.08rem;margin:.2rem 0 .45rem;overflow-wrap:anywhere}
 .card .ex{margin-bottom:.45rem}.card .ev,.card .ev *{color:var(--paper-soft)}.card .ev{font-size:.92rem;display:grid;gap:.15rem}
+.blockbtn{margin-top:.6rem;background:var(--act);color:#fff;border:0;border-radius:.6rem;padding:.4rem .9rem;font:inherit;font-weight:650;cursor:pointer;min-height:38px}.blockbtn:disabled{opacity:.6}
 .empty{background:#ffffff12;border:1px dashed var(--soft);border-radius:14px;padding:20px;color:var(--soft)}
 .empty b{color:#fff}
 h3.sec{margin:1.3rem 0 .6rem;font-size:1.05rem}
@@ -180,7 +212,7 @@ for(const b of document.querySelectorAll('.tabs button')){
 
 function pane(v){
   const says=[v.name,v.kind,v.ip,v.ports&&v.ports.length?"ports "+v.ports.join(", "):"",v.level?words[v.level]:""].filter(Boolean).join(" · ");
-  const p=el("div","pane "+(v.level||""));p.setAttribute("aria-label",says);p.append(icon(iconOf(v.kind)));return p;
+  const p=el("div","pane "+(v.level||"")+(v.new?" new":""));p.setAttribute("aria-label",says);p.append(icon(iconOf(v.kind)));return p;
 }
 
 function house(devices){
@@ -232,7 +264,7 @@ function devices(s){
     const mid=el("div");mid.append(Object.assign(el("b"),{textContent:v.name||v.kind}));
     mid.append(el("div","sub",(v.name?v.kind+"  ·  ":"")+v.ip+(v.ports&&v.ports.length?"  ·  ports "+v.ports.join(", "):"")+(v.lookups?"  ·  "+v.lookups+" lookups":"")));
     if(v.top&&v.top.length)mid.append(el("div","sub","reaches "+v.top.map(x=>x.domain).slice(0,4).join(", ")));
-    row.append(mid);row.append(v.level?el("span","flag "+v.level,words[v.level]):el("span","sub",ago(v.last)));
+    row.append(mid);row.append(v.level?el("span","flag "+v.level,words[v.level]):v.new?el("span","flag look","New"):el("span","sub",ago(v.last)));
     list.append(row);
   });
   d.append(list);
@@ -255,7 +287,9 @@ function traffic(s){
 function threats(s){
   const t=document.getElementById("threats");t.textContent="";
   if(!s.findings.length){const e=el("div","empty");e.append(Object.assign(el("b"),{textContent:"No threats. "}),document.createTextNode("Nothing has touched a decoy or opened a risky door."));t.append(e);return;}
-  [...s.findings].sort((a,b)=>(b.ts||0)-(a.ts||0)).forEach(f=>{const c=el("div","card "+f.level);c.append(el("div","lvl",words[f.level]),el("h3",null,f.title));if(f.explain)c.append(el("div","ex",f.explain));const ev=el("div","ev");(f.evidence||[]).forEach(e=>ev.append(el("div",null,"• "+e)));c.append(ev);t.append(c);});
+  [...s.findings].sort((a,b)=>(b.ts||0)-(a.ts||0)).forEach(f=>{const c=el("div","card "+f.level);c.append(el("div","lvl",words[f.level]),el("h3",null,f.title));if(f.explain)c.append(el("div","ex",f.explain));const ev=el("div","ev");(f.evidence||[]).forEach(e=>ev.append(el("div",null,"• "+e)));c.append(ev);
+    if(/^\d{1,3}(\.\d{1,3}){3}$/.test(f.device||"")){const b=el("button","blockbtn","Block "+f.device);b.onclick=async()=>{b.disabled=true;b.textContent="blocking…";try{const r=await fetch("/block?ip="+encodeURIComponent(f.device),{method:"POST",headers:{"X-Picket-Key":key}});b.textContent=r.ok?"blocked":(r.status===501?"no blocker set up":"failed");}catch(e){b.textContent="failed";}};c.append(b);}
+    t.append(c);});
 }
 
 const tip=document.getElementById("tip");

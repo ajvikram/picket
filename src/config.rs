@@ -50,6 +50,16 @@ pub struct Config {
     pub dns_bind: String,
     #[serde(default = "default_dns_upstream")]
     pub dns_upstream: String,
+    /// Forward DNS over HTTPS to this endpoint instead of the UDP upstream, e.g.
+    /// "https://cloudflare-dns.com/dns-query". Private from your ISP.
+    #[serde(default)]
+    pub dns_doh: Option<String>,
+    /// IPs whose findings to ignore, e.g. your other picket hosts.
+    #[serde(default)]
+    pub ignore: Vec<String>,
+    /// Send a summary to the webhook every this-many hours (needs [notify]).
+    #[serde(default)]
+    pub digest_hours: Option<u64>,
 }
 
 fn default_dns_port() -> u16 {
@@ -120,6 +130,9 @@ impl Default for Config {
             dns_port: default_dns_port(),
             dns_bind: default_dns_bind(),
             dns_upstream: default_dns_upstream(),
+            dns_doh: None,
+            ignore: Vec::new(),
+            digest_hours: None,
         }
     }
 }

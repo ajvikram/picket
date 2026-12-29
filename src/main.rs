@@ -34,7 +34,25 @@ async fn main() -> anyhow::Result<()> {
         if !block.is_empty() {
             println!("DNS blocking {} domains.", block.len());
         }
-        dnsserver::spawn(cfg.dns_bind.clone(), cfg.dns_port, cfg.dns_upstream.clone(), block, tx.clone());
+        dnsserver::spawn(cfg.dns_bind.clone(), cfg.dns_port, cfg.dns_upstream.clone(), cfg.dns_doh.clone(), block, tx.clone());
+    }
+    if let (Some(hours), Some(n)) = (cfg.digest_hours, cfg.notify.clone()) {
+        let shared = shared.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(hours.max(1) * 3600)).await;
+                let st = shared.read().await;
+                let act = st.findings.iter().filter(|f| matches!(f.level, model::Level::Act)).count();
+                let body = format!(
+                    "Picket summary: {} devices, {} DNS lookups ({} blocked), {} findings, {} need you now.",
+                    st.devices.len(), st.dns.total, st.dns.blocked, st.findings.len(), act
+                );
+                drop(st);
+                if let Err(e) = notify::send_text(&n.webhook, &body).await {
+                    eprintln!("picket: digest failed: {e}");
+                }
+            }
+        });
     }
     let engine = tokio::spawn(engine::run(rx, shared.clone(), cfg.clone()));
 
@@ -44,7 +62,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     tokio::select! {
-        r = web::serve(&cfg.bind, shared.clone(), key) => r?,
+        r = web::serve(&cfg.bind, shared.clone(), key, cfg.action.clone()) => r?,
         _ = tokio::signal::ctrl_c() => println!("\npicket stopping."),
     }
     engine.abort();

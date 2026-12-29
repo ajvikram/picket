@@ -19,6 +19,18 @@ pub async fn send(webhook: &str, f: &Finding) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Pushes a plain line to the webhook, for the periodic digest.
+pub async fn send_text(webhook: &str, body: &str) -> anyhow::Result<()> {
+    reqwest::Client::new()
+        .post(webhook)
+        .header("Title", "Picket")
+        .body(body.to_string())
+        .send()
+        .await?
+        .error_for_status()?;
+    Ok(())
+}
+
 fn word(level: Level) -> &'static str {
     match level {
         Level::Look => "look",
