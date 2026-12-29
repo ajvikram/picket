@@ -69,3 +69,7 @@ honeypot_ports = [23, 80, 2323, 5555]
 # Watch the ARP cache for spoofing (gateway impersonation). On by default;
 # set false to turn it off.
 # arp_watch = true
+
+# Append every DNS lookup to ~/.picket/dns.log (rolling, ~40 MB), for tracing
+# a later alert. On by default; set false to turn it off.
+# dns_history = true

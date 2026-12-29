@@ -95,6 +95,7 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
     let mut total: u64 = 0;
     let mut blocked: u64 = 0;
     let mut countries: HashMap<String, u64> = HashMap::new();
+    let mut dns_log = if cfg.dns_history { DnsLog::open() } else { None };
     let mut findings: Vec<Finding> = Vec::new();
 
     while let Some(ev) = rx.recv().await {
@@ -130,6 +131,9 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
             EventKind::DnsQuery => {
                 total += 1;
                 let was_blocked = ev.detail == "blocked";
+                if let Some(lg) = dns_log.as_mut() {
+                    lg.write(ev.ts, &ev.src, &ev.dst, was_blocked);
+                }
                 if was_blocked {
                     blocked += 1;
                 } else if !ev.detail.is_empty() {
@@ -330,6 +334,48 @@ fn data_dir() -> std::path::PathBuf {
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_else(|_| ".".into());
     std::path::Path::new(&base).join(".picket")
+}
+
+const DNS_LOG_CAP: u64 = 20 * 1024 * 1024;
+
+/// Appends every DNS lookup to a rolling file, so an alert that arrives minutes
+/// later can still be traced to what was queried around that time. One previous
+/// file is kept (dns.log.1); together they are capped near 40 MB.
+struct DnsLog {
+    file: std::fs::File,
+    path: std::path::PathBuf,
+    bytes: u64,
+}
+
+impl DnsLog {
+    fn open() -> Option<DnsLog> {
+        let path = data_dir().join("dns.log");
+        let _ = std::fs::create_dir_all(data_dir());
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(&path).ok()?;
+        let bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
+        Some(DnsLog { file, path, bytes })
+    }
+
+    fn write(&mut self, ts: i64, client: &str, domain: &str, blocked: bool) {
+        use std::io::Write;
+        let line = format!("{ts}\t{client}\t{domain}\t{}\n", if blocked { "blocked" } else { "ok" });
+        if self.file.write_all(line.as_bytes()).is_ok() {
+            self.bytes += line.len() as u64;
+            if self.bytes > DNS_LOG_CAP {
+                self.rotate();
+            }
+        }
+    }
+
+    fn rotate(&mut self) {
+        let old = self.path.with_extension("log.1");
+        if std::fs::rename(&self.path, old).is_ok() {
+            if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.path) {
+                self.file = f;
+                self.bytes = 0;
+            }
+        }
+    }
 }
 
 /// The set of device IPs seen before, so a genuinely new one can be flagged.
