@@ -38,6 +38,9 @@ pub enum EventKind {
 
 /// A grounded conclusion a detector drew from one or more events. The optional
 /// `explain` is filled in later by the LLM, which never changes the facts.
+/// `advice` is a fixed, plain-language recommended action; `domain` names the
+/// domain the finding is about, when one applies, so the dashboard can offer a
+/// block control for it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Finding {
     pub ts: i64,
@@ -46,11 +49,28 @@ pub struct Finding {
     pub device: String,
     pub evidence: Vec<String>,
     pub explain: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
 }
 
 impl Finding {
     pub fn new(level: Level, title: impl Into<String>, device: impl Into<String>, evidence: Vec<String>) -> Self {
-        Finding { ts: now(), level, title: title.into(), device: device.into(), evidence, explain: None }
+        Finding { ts: now(), level, title: title.into(), device: device.into(), evidence, explain: None, advice: None, domain: None }
+    }
+
+    /// Attaches the recommended action shown under the finding.
+    pub fn advise(mut self, advice: impl Into<String>) -> Self {
+        self.advice = Some(advice.into());
+        self
+    }
+
+    /// Marks the domain this finding concerns, so the dashboard can offer to
+    /// block it.
+    pub fn on_domain(mut self, domain: impl Into<String>) -> Self {
+        self.domain = Some(domain.into());
+        self
     }
 }
 

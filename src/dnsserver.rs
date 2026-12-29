@@ -1,20 +1,28 @@
 use crate::model::{Event, EventKind};
 use std::collections::HashSet;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc::Sender;
+use tokio::sync::RwLock;
+
+/// A set of domains the homeowner has blocked by hand from the dashboard. It is
+/// held behind a lock so the web handler can change it while the forwarder runs,
+/// and mirrored to a file so it survives a restart.
+pub type UserBlock = Arc<RwLock<HashSet<String>>>;
 
 /// A small DNS forwarder: devices point their DNS here, picket records every
 /// lookup (which device asked for which domain), blocks anything on the
 /// blocklist (returns NXDOMAIN), and relays the rest to an upstream resolver.
 /// This feeds the Traffic view and gives ad/tracker/malware blocking.
-pub fn spawn(bind: String, port: u16, upstream: String, doh: Option<String>, geoip: Arc<Option<maxminddb::Reader<Vec<u8>>>>, block: Arc<HashSet<String>>, tx: Sender<Event>) {
+#[allow(clippy::too_many_arguments)]
+pub fn spawn(bind: String, port: u16, upstream: String, doh: Option<String>, geoip: Arc<Option<maxminddb::Reader<Vec<u8>>>>, block: Arc<HashSet<String>>, user_block: UserBlock, tx: Sender<Event>) {
     tokio::spawn(async move {
         match upstream.parse::<SocketAddr>() {
             Ok(up) => {
-                if let Err(e) = serve(&bind, port, up, doh, geoip, block, tx).await {
+                if let Err(e) = serve(&bind, port, up, doh, geoip, block, user_block, tx).await {
                     eprintln!("picket: dns forwarder on {bind}:{port} stopped: {e}");
                 }
             }
@@ -47,7 +55,35 @@ pub fn blocklist(inline: &[String], file: &Option<String>) -> HashSet<String> {
     set
 }
 
-async fn serve(bind: &str, port: u16, upstream: SocketAddr, doh: Option<String>, geoip: Arc<Option<maxminddb::Reader<Vec<u8>>>>, block: Arc<HashSet<String>>, tx: Sender<Event>) -> anyhow::Result<()> {
+/// The file that mirrors the homeowner's hand-picked blocks, one domain a line.
+pub fn user_block_path() -> PathBuf {
+    crate::engine::data_dir().join("user_block.txt")
+}
+
+/// Loads the hand-picked blocks saved by earlier dashboard clicks.
+pub fn load_user_block() -> HashSet<String> {
+    match std::fs::read_to_string(user_block_path()) {
+        Ok(text) => text.lines().map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).collect(),
+        Err(_) => HashSet::new(),
+    }
+}
+
+/// Writes the hand-picked blocks back to disk, sorted, so they survive a restart.
+pub fn save_user_block(set: &HashSet<String>) {
+    let path = user_block_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut domains: Vec<&String> = set.iter().collect();
+    domains.sort();
+    let body: String = domains.iter().map(|d| format!("{d}\n")).collect();
+    if let Err(e) = std::fs::write(&path, body) {
+        eprintln!("picket: could not write {}: {e}", path.display());
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn serve(bind: &str, port: u16, upstream: SocketAddr, doh: Option<String>, geoip: Arc<Option<maxminddb::Reader<Vec<u8>>>>, block: Arc<HashSet<String>>, user_block: UserBlock, tx: Sender<Event>) -> anyhow::Result<()> {
     let sock = Arc::new(UdpSocket::bind((bind, port)).await?);
     let doh = Arc::new(doh);
     let http = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().unwrap_or_default();
@@ -58,12 +94,21 @@ async fn serve(bind: &str, port: u16, upstream: SocketAddr, doh: Option<String>,
         let sock = sock.clone();
         let tx = tx.clone();
         let block = block.clone();
+        let user_block = user_block.clone();
         let doh = doh.clone();
         let http = http.clone();
         let geoip = geoip.clone();
         tokio::spawn(async move {
             let domain = qname(&query);
-            let blocked = domain.as_deref().map(|d| is_blocked(d, &block)).unwrap_or(false);
+            let blocked = match domain.as_deref() {
+                Some(d) => {
+                    is_blocked(d, &block) || {
+                        let picked = user_block.read().await;
+                        is_blocked(d, &picked)
+                    }
+                }
+                None => false,
+            };
             if blocked {
                 if let Some(d) = &domain {
                     let _ = tx.send(Event::new(EventKind::DnsQuery, peer.ip().to_string(), d.clone(), "blocked")).await;

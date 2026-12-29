@@ -54,13 +54,24 @@ async fn main() -> anyhow::Result<()> {
             }
         });
     }
-    if cfg.dns_serve {
+    let user_block: dnsserver::UserBlock = std::sync::Arc::new(tokio::sync::RwLock::new(dnsserver::load_user_block()));
+    // The dashboard can block domains only when the forwarder is actually running.
+    let web_block = if cfg.dns_serve {
         let block = std::sync::Arc::new(dnsserver::blocklist(&cfg.dns_block, &cfg.dns_block_file));
         if !block.is_empty() {
             println!("DNS blocking {} domains.", block.len());
         }
-        dnsserver::spawn(cfg.dns_bind.clone(), cfg.dns_port, cfg.dns_upstream.clone(), cfg.dns_doh.clone(), geoip, block, tx.clone());
-    }
+        {
+            let n = user_block.read().await.len();
+            if n > 0 {
+                println!("{n} domains blocked by hand from the dashboard.");
+            }
+        }
+        dnsserver::spawn(cfg.dns_bind.clone(), cfg.dns_port, cfg.dns_upstream.clone(), cfg.dns_doh.clone(), geoip, block, user_block.clone(), tx.clone());
+        Some(user_block.clone())
+    } else {
+        None
+    };
     if let (Some(hours), Some(n)) = (cfg.digest_hours, cfg.notify.clone()) {
         let shared = shared.clone();
         tokio::spawn(async move {
@@ -87,7 +98,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     tokio::select! {
-        r = web::serve(&cfg.bind, shared.clone(), key, cfg.action.clone()) => r?,
+        r = web::serve(&cfg.bind, shared.clone(), key, cfg.action.clone(), web_block) => r?,
         _ = tokio::signal::ctrl_c() => println!("\npicket stopping."),
     }
     engine.abort();

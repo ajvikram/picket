@@ -114,12 +114,15 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
                     save_known(&known);
                     if !first_run {
                         fresh.insert(ev.dst.clone());
-                        new_finding = Some(Finding::new(
-                            Level::Look,
-                            format!("New device joined: {}", ev.dst),
-                            ev.dst.clone(),
-                            vec![format!("{} appeared on your network and was not here before.", ev.dst)],
-                        ));
+                        new_finding = Some(
+                            Finding::new(
+                                Level::Look,
+                                format!("New device joined: {}", ev.dst),
+                                ev.dst.clone(),
+                                vec![format!("{} appeared on your network and was not here before.", ev.dst)],
+                            )
+                            .advise("If this is not one of yours, find it and remove it from the network."),
+                        );
                     }
                 }
             }
@@ -148,15 +151,19 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
                 if !threats.is_empty() {
                     let dom = ev.dst.to_lowercase();
                     if matches_threat(&dom, &threats) && threat_seen.insert(dom) {
-                        new_finding = Some(Finding::new(
-                            Level::Act,
-                            format!("A device is reaching a flagged threat: {}", ev.dst),
-                            ev.dst.clone(),
-                            vec![
-                                format!("{} matches a domain you flagged as a threat. picket blocks it, but a device on your network still tried to reach it.", ev.dst),
-                                "That device may be compromised — find it and clean it.".into(),
-                            ],
-                        ));
+                        new_finding = Some(
+                            Finding::new(
+                                Level::Act,
+                                format!("A device is reaching a flagged threat: {}", ev.dst),
+                                ev.dst.clone(),
+                                vec![
+                                    format!("{} matches a domain you flagged as a threat. picket blocks it, but a device on your network still tried to reach it.", ev.dst),
+                                    "That device may be compromised — find it and clean it.".into(),
+                                ],
+                            )
+                            .advise("Already blocked. The device that asked may be infected — find and clean it (a Nest mesh hides which one).")
+                            .on_domain(ev.dst.clone()),
+                        );
                     }
                 }
             }
@@ -350,7 +357,7 @@ fn matches_threat(domain: &str, threats: &[String]) -> bool {
     threats.iter().any(|t| domain == t || domain.ends_with(&format!(".{t}")))
 }
 
-fn data_dir() -> std::path::PathBuf {
+pub fn data_dir() -> std::path::PathBuf {
     let base = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_else(|_| ".".into());
@@ -367,11 +374,13 @@ pub struct HistLine {
 }
 
 /// Searches the DNS log newest-first for lines whose domain or client contains
-/// `q` (case-insensitive). An empty `q` returns the most recent lines. Reads the
-/// current file then the rolled-over one, stopping at `limit`.
-pub fn search_dns_log(q: &str, limit: usize) -> Vec<HistLine> {
+/// `q` (case-insensitive). An empty `q` returns the most recent lines. Skips the
+/// first `offset` matches (for pagination), then returns up to `limit`. Reads
+/// the current file then the rolled-over one.
+pub fn search_dns_log(q: &str, limit: usize, offset: usize) -> Vec<HistLine> {
     let q = q.to_lowercase();
     let mut out = Vec::new();
+    let mut skipped = 0usize;
     for path in [data_dir().join("dns.log"), data_dir().join("dns.log.1")] {
         if out.len() >= limit {
             break;
@@ -393,6 +402,10 @@ pub fn search_dns_log(q: &str, limit: usize) -> Vec<HistLine> {
             let Ok(ts) = ts.parse::<i64>() else {
                 continue;
             };
+            if skipped < offset {
+                skipped += 1;
+                continue;
+            }
             out.push(HistLine { ts, client: client.to_string(), domain: domain.to_string(), blocked: tag == "blocked" });
         }
     }

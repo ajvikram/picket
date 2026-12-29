@@ -1,4 +1,5 @@
 use crate::config::Action;
+use crate::dnsserver::UserBlock;
 use crate::engine::Shared;
 use crate::model::{Finding, Level};
 use axum::extract::{Query, State as AxState};
@@ -13,18 +14,22 @@ struct Ctx {
     shared: Shared,
     key: String,
     action: Option<Action>,
+    blocks: Option<UserBlock>,
 }
 
 /// Serves the homeowner dashboard and a JSON view of the current state. The data
 /// endpoint requires the secret key, so the page is safe to reach over the
-/// network; the page carries the key as ?k=KEY.
-pub async fn serve(bind: &str, shared: Shared, key: String, action: Option<Action>) -> anyhow::Result<()> {
+/// network; the page carries the key as ?k=KEY. `blocks` is the hand-picked
+/// block set, present only when the DNS forwarder is running.
+pub async fn serve(bind: &str, shared: Shared, key: String, action: Option<Action>, blocks: Option<UserBlock>) -> anyhow::Result<()> {
     let app = Router::new()
         .route("/", get(index))
         .route("/state", get(state))
         .route("/history", get(history))
+        .route("/blocks", get(blocks_list))
+        .route("/blockdomain", post(block_domain))
         .route("/block", post(block))
-        .with_state(Ctx { shared, key, action });
+        .with_state(Ctx { shared, key, action, blocks });
     let listener = tokio::net::TcpListener::bind(bind).await?;
     axum::serve(listener, app).await?;
     Ok(())
@@ -34,18 +39,87 @@ pub async fn serve(bind: &str, shared: Shared, key: String, action: Option<Actio
 struct HistReq {
     q: Option<String>,
     limit: Option<usize>,
+    offset: Option<usize>,
 }
 
 /// Searches the persistent DNS log, so a lookup from minutes or hours ago can be
-/// found. Requires the secret key, like /state.
+/// found. Requires the secret key, like /state. `offset` pages back through
+/// older matches.
 async fn history(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(r): Query<HistReq>) -> Response {
     let given = headers.get("x-picket-key").and_then(|v| v.to_str().ok());
     if !ctx.key.is_empty() && given != Some(ctx.key.as_str()) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let q = r.q.unwrap_or_default();
-    let limit = r.limit.unwrap_or(300).min(1000);
-    Json(crate::engine::search_dns_log(&q, limit)).into_response()
+    let limit = r.limit.unwrap_or(100).clamp(1, 500);
+    let offset = r.offset.unwrap_or(0);
+    Json(crate::engine::search_dns_log(&q, limit, offset)).into_response()
+}
+
+/// Returns the domains the homeowner has blocked by hand, and whether blocking
+/// is available at all (it needs the DNS forwarder). Lets the page show a
+/// block/unblock control in the right state.
+async fn blocks_list(AxState(ctx): AxState<Ctx>, headers: HeaderMap) -> Response {
+    let given = headers.get("x-picket-key").and_then(|v| v.to_str().ok());
+    if !ctx.key.is_empty() && given != Some(ctx.key.as_str()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let domains: Vec<String> = match &ctx.blocks {
+        Some(b) => {
+            let mut v: Vec<String> = b.read().await.iter().cloned().collect();
+            v.sort();
+            v
+        }
+        None => Vec::new(),
+    };
+    Json(serde_json::json!({ "active": ctx.blocks.is_some(), "domains": domains })).into_response()
+}
+
+#[derive(Deserialize)]
+struct BlockDomReq {
+    domain: String,
+    /// 1 (default) blocks the domain; 0 stops blocking it.
+    on: Option<u8>,
+}
+
+/// Adds or removes one domain from the hand-picked block set, which the DNS
+/// forwarder consults live, and mirrors the change to disk so it survives a
+/// restart.
+async fn block_domain(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(r): Query<BlockDomReq>) -> Response {
+    let given = headers.get("x-picket-key").and_then(|v| v.to_str().ok());
+    if !ctx.key.is_empty() && given != Some(ctx.key.as_str()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Some(blocks) = ctx.blocks.clone() else {
+        return (StatusCode::NOT_IMPLEMENTED, "DNS blocking is off; turn on dns_serve").into_response();
+    };
+    let domain = r.domain.trim().trim_end_matches('.').to_lowercase();
+    if !valid_domain(&domain) {
+        return (StatusCode::BAD_REQUEST, "bad domain").into_response();
+    }
+    let on = r.on.unwrap_or(1) != 0;
+    let snapshot = {
+        let mut set = blocks.write().await;
+        if on {
+            set.insert(domain.clone());
+        } else {
+            set.remove(&domain);
+        }
+        set.clone()
+    };
+    let _ = tokio::task::spawn_blocking(move || crate::dnsserver::save_user_block(&snapshot)).await;
+    (StatusCode::OK, if on { "blocked" } else { "unblocked" }).into_response()
+}
+
+/// A conservative DNS-name check, so the block control never writes junk to the
+/// file: a dotted name of label characters only, no spaces or schemes.
+fn valid_domain(d: &str) -> bool {
+    !d.is_empty()
+        && d.len() <= 253
+        && d.contains('.')
+        && !d.starts_with('.')
+        && !d.ends_with('.')
+        && d.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
 }
 
 #[derive(Deserialize)]
@@ -139,7 +213,7 @@ section[hidden]{display:none}
 .dev .pane{pointer-events:none}.dev b{overflow-wrap:anywhere}.dev .sub{color:#cdbfe4;font-size:.85rem}
 .flag{font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;padding:.18rem .5rem;border-radius:999px}
 .flag.look{background:#13324d;color:var(--look)}.flag.fix{background:#4a2f07;color:var(--fix)}.flag.act{background:#4a130c;color:#ff9f90}
-.dombar{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;margin-bottom:7px}
+.dombar{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;margin-bottom:7px}
 .track{height:24px;border-radius:7px;background:var(--wall2);overflow:hidden}
 .fill{height:100%;background:linear-gradient(90deg,var(--roof2),#8fa0ff);border-radius:7px;min-width:4px}
 .dom{position:relative;padding:0 11px;line-height:24px;overflow-wrap:anywhere;font-size:.9rem;color:#fff}
@@ -155,6 +229,14 @@ section[hidden]{display:none}
 .card h3{font-size:1.08rem;margin:.2rem 0 .45rem;overflow-wrap:anywhere}
 .card .ex{margin-bottom:.45rem}.card .ev,.card .ev *{color:var(--paper-soft)}.card .ev{font-size:.92rem;display:grid;gap:.15rem}
 .blockbtn{margin-top:.6rem;background:var(--act);color:#fff;border:0;border-radius:.6rem;padding:.4rem .9rem;font:inherit;font-weight:650;cursor:pointer;min-height:38px}.blockbtn:disabled{opacity:.6}
+.card .advice{margin:.55rem 0 0;font-weight:650;color:#1f6f43}
+.card.fix .advice{color:#8a4a00}.card.act .advice{color:#b3240a}
+.card .advice::before{content:"\2192 ";font-weight:800}
+.tinybtn{background:#eceef6;color:#2b1a3f;border:1px solid #cfd3e6;border-radius:.5rem;padding:.3rem .7rem;font:inherit;font-weight:650;font-size:.85rem;cursor:pointer;min-height:34px;white-space:nowrap}
+.tinybtn.on{background:#ffe0d8;color:#8a1d0a;border-color:#f0b7ab}
+.tinybtn:disabled{opacity:.5;cursor:default}
+.card .tinybtn{margin-top:.55rem}
+.dombar .tinybtn{align-self:center}
 .empty{background:#ffffff12;border:1px dashed var(--soft);border-radius:14px;padding:20px;color:var(--soft)}
 .empty b{color:#fff}
 h3.sec{margin:1.3rem 0 .6rem;font-size:1.05rem}
@@ -225,6 +307,29 @@ body[data-state=look]{--accent:var(--look)}body[data-state=fix]{--accent:var(--f
 const key = new URLSearchParams(location.search).get('k') || '';
 const words={look:"Take a look",fix:"Fix when you can",act:"Do this now"};
 const rank={look:0,fix:1,act:2};
+let lastState={findings:[],devices:[]};
+let blockState={active:false,set:new Set()};
+async function loadBlocks(){
+  try{const r=await (await fetch("/blocks",{headers:{"X-Picket-Key":key}})).json();
+    blockState={active:!!r.active,set:new Set((r.domains||[]).map(d=>d.toLowerCase()))};}
+  catch(e){}
+}
+// A Block / Unblock button for one domain, reflecting the live block set. Null
+// when blocking is off or there is no domain to act on.
+function blockCtl(domain){
+  if(!blockState.active||!domain)return null;
+  const d=domain.toLowerCase(),on=blockState.set.has(d);
+  const b=el("button","tinybtn"+(on?" on":""));
+  b.type="button";b.textContent=on?"Unblock":"Block";
+  b.title=on?("Stop blocking "+domain):("Block "+domain+" for every device");
+  b.addEventListener("click",async()=>{
+    b.disabled=true;
+    try{await fetch("/blockdomain?on="+(on?0:1)+"&domain="+encodeURIComponent(d),{method:"POST",headers:{"X-Picket-Key":key}});
+      await loadBlocks();render(lastState);}
+    catch(e){b.disabled=false;}
+  });
+  return b;
+}
 const floors=[
  ["Phones and tablets",{"Phone or tablet":"phone"}],
  ["TVs and boxes",{"TV or box":"tv"}],
@@ -284,23 +389,32 @@ for(const b of document.querySelectorAll('.tabs button')){
 }
 
 (function(){
+  const PAGE=100;
   const h=document.getElementById("history");
   const box=el("input","search");box.type="search";box.placeholder="Search a domain or IP — blank shows the latest";box.setAttribute("aria-label","Search DNS history");
   const note=el("div","sub");note.style.margin=".2rem 0 .7rem";note.textContent="Every DNS lookup picket has seen, newest first. Blocked ones are struck through.";
   const out=el("div","feed");
-  h.append(box,note,out);
-  let t;
-  async function run(){
+  const more=el("button","tinybtn");more.type="button";more.textContent="Load more";more.style.margin="12px 0";more.hidden=true;
+  h.append(box,note,out,more);
+  let t,off=0,loading=false;
+  function line(l){const row=el("div",l.blocked?"blocked":"");const when=new Date(l.ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});row.append(el("span","ip",l.client),el("span","d",l.domain),l.blocked?el("span","blk","blocked"):el("span",null,when));return row;}
+  async function load(reset){
+    if(loading)return;loading=true;
+    if(reset){off=0;out.textContent="";more.hidden=true;}
+    more.disabled=true;
     try{
       const q=encodeURIComponent(box.value.trim());
-      const rows=await (await fetch("/history?limit=300&q="+q,{headers:{"X-Picket-Key":key}})).json();
-      out.textContent="";
-      if(!rows.length){out.append(el("div","sub","No matching lookups in the log yet."));return;}
-      rows.forEach(l=>{const row=el("div",l.blocked?"blocked":"");const when=new Date(l.ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});row.append(el("span","ip",l.client),el("span","d",l.domain),l.blocked?el("span","blk","blocked"):el("span",null,when));out.append(row);});
-    }catch(e){out.textContent="";out.append(el("div","sub","Could not read the log."));}
+      const rows=await (await fetch("/history?limit="+PAGE+"&offset="+off+"&q="+q,{headers:{"X-Picket-Key":key}})).json();
+      if(reset&&!rows.length){out.append(el("div","sub","No matching lookups in the log yet."));more.hidden=true;return;}
+      rows.forEach(l=>out.append(line(l)));
+      off+=rows.length;
+      more.hidden=rows.length<PAGE;
+    }catch(e){if(reset)out.textContent="";out.append(el("div","sub","Could not read the log."));more.hidden=true;}
+    finally{loading=false;more.disabled=false;}
   }
-  box.addEventListener("input",()=>{clearTimeout(t);t=setTimeout(run,300);});
-  document.querySelector('.tabs button[data-tab="history"]').addEventListener("click",run,{once:true});
+  box.addEventListener("input",()=>{clearTimeout(t);t=setTimeout(()=>load(true),300);});
+  more.addEventListener("click",()=>load(false));
+  document.querySelector('.tabs button[data-tab="history"]').addEventListener("click",()=>load(true),{once:true});
 })();
 function pane(v){
   const says=[v.name,v.kind,v.count>1?"x"+v.count:"",v.ip,v.ports&&v.ports.length?"ports "+v.ports.join(", "):"",v.level?words[v.level]:""].filter(Boolean).join(" · ");
@@ -371,7 +485,7 @@ function traffic(s){
   {const gm=geomap(dns);if(gm){t.append(el("h3","sec","Where traffic goes"));t.append(gm);}}
   t.append(el("h3","sec","Most-looked-up domains"));
   const max=Math.max(1,...dns.top.map(x=>x.count));
-  dns.top.forEach(x=>{const b=el("div","dombar");const track=el("div","track");const fill=el("div","fill");fill.style.width=(x.count/max*100)+"%";fill.append(el("div","dom",x.domain));track.append(fill);b.append(track,el("div","c",String(x.count)));t.append(b);});
+  dns.top.forEach(x=>{const b=el("div","dombar");const track=el("div","track");const fill=el("div","fill");fill.style.width=(x.count/max*100)+"%";fill.append(el("div","dom",x.domain));track.append(fill);b.append(track,el("div","c",String(x.count)));const cb=blockCtl(x.domain);if(cb)b.append(cb);t.append(b);});
   if(dns.countries&&dns.countries.length){t.append(el("h3","sec","Top countries"));const cmax=Math.max(1,...dns.countries.map(x=>x.count));dns.countries.forEach(x=>{const flag=x.domain.length===2?x.domain.toUpperCase().replace(/./g,c=>String.fromCodePoint(0x1F1E6+c.charCodeAt(0)-65)):"";const b=el("div","dombar");const track=el("div","track");const fill=el("div","fill");fill.style.width=(x.count/cmax*100)+"%";fill.append(el("div","dom",flag+" "+x.domain));track.append(fill);b.append(track,el("div","c",String(x.count)));t.append(b);});}
   t.append(el("h3","sec","Recent lookups"));
   const feed=el("div","feed");(dns.recent||[]).forEach(l=>{const row=el("div",l.blocked?"blocked":"");row.append(el("span","ip",l.client),el("span","d",l.domain),l.blocked?el("span","blk","blocked"):el("span",null,ago(l.ts)));feed.append(row);});
@@ -382,6 +496,8 @@ function threats(s){
   const t=document.getElementById("threats");t.textContent="";
   if(!s.findings.length){const e=el("div","empty");e.append(Object.assign(el("b"),{textContent:"No threats. "}),document.createTextNode("Nothing has touched a decoy or opened a risky door."));t.append(e);t.append(watchNote());return;}
   [...s.findings].sort((a,b)=>(b.ts||0)-(a.ts||0)).forEach(f=>{const c=el("div","card "+f.level);c.append(el("div","lvl",words[f.level]),el("h3",null,f.title));if(f.explain)c.append(el("div","ex",f.explain));const ev=el("div","ev");(f.evidence||[]).forEach(e=>ev.append(el("div",null,"• "+e)));c.append(ev);
+    if(f.advice)c.append(el("div","advice",f.advice));
+    const ctl=blockCtl(f.domain);if(ctl)c.append(ctl);
     t.append(c);});
   t.append(watchNote());
 }
@@ -392,11 +508,11 @@ function showName(e){const at=e.target.closest?.(".pane[aria-label]");tip.hidden
 for(const k of ["pointerover","focusin","focusout"])document.addEventListener(k,showName);
 addEventListener("scroll",()=>tip.hidden=true,true);
 
-function render(s){s.findings=s.findings||[];s.devices=s.devices||[];homeCC=(s.home&&CENT[s.home])?s.home:"US";header(s);overview(s);devices(s);traffic(s);threats(s);}
+function render(s){s.findings=s.findings||[];s.devices=s.devices||[];lastState=s;homeCC=(s.home&&CENT[s.home])?s.home:"US";header(s);overview(s);devices(s);traffic(s);threats(s);}
 
 let timer;
 async function tick(){clearTimeout(timer);
-  try{const s=await (await fetch("/state",{headers:{"X-Picket-Key":key}})).json();render(s);}
+  try{const [s]=await Promise.all([fetch("/state",{headers:{"X-Picket-Key":key}}).then(r=>r.json()),loadBlocks()]);render(s);}
   catch(e){document.getElementById("title").textContent="Picket has stopped";document.getElementById("sub").textContent="Start it again to watch your network.";}
   timer=setTimeout(tick,3000);
 }

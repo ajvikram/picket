@@ -39,16 +39,20 @@ impl Detector {
     fn on_dns(&mut self, ev: &Event) -> Option<Finding> {
         let domain = &ev.dst;
         if let Some(hit) = self.dns_watch.iter().find(|w| domain.contains(w.as_str())) {
-            return Some(Finding::new(
-                Level::Fix,
-                format!("{} looked up a watched domain", ev.src),
-                ev.src.clone(),
-                vec![format!("{} asked DNS for {domain} (matches watch: {hit}).", ev.src)],
-            ));
+            return Some(
+                Finding::new(
+                    Level::Fix,
+                    format!("{} looked up a watched domain", ev.src),
+                    ev.src.clone(),
+                    vec![format!("{} asked DNS for {domain} (matches watch: {hit}).", ev.src)],
+                )
+                .advise("You asked picket to watch this name. If that device should not be reaching it, block the domain below.")
+                .on_domain(domain.clone()),
+            );
         }
-        if let Some((level, title, evidence)) = dns_c2(domain) {
+        if let Some((level, title, evidence, advice)) = dns_c2(domain) {
             if self.c2_seen.insert(domain.clone()) {
-                return Some(Finding::new(level, title, domain.clone(), evidence));
+                return Some(Finding::new(level, title, domain.clone(), evidence).advise(advice).on_domain(domain.clone()));
             }
         }
         None
@@ -76,11 +80,14 @@ impl Detector {
         if distinct >= SCAN_PORTS {
             evidence.push(format!("{} hit {distinct} different decoy ports in under {SCAN_WINDOW}s — a port scan, how an attacker maps your network.", ev.src));
             Finding::new(Level::Act, format!("{} is scanning your network", ev.src), ev.src.clone(), evidence)
+                .advise("Nothing on your network should touch a decoy. Find this device and take it off the network.")
         } else if rapid {
             evidence.push(format!("{} decoy touches in under {TEMPO_WINDOW}s — machine-paced, not a person.", hits.len()));
             Finding::new(Level::Act, format!("{} is probing your network automatically", ev.src), ev.src.clone(), evidence)
+                .advise("Nothing on your network should touch a decoy. Find this device and take it off the network.")
         } else {
             Finding::new(Level::Act, format!("{} touched a decoy device", ev.src), ev.src.clone(), evidence)
+                .advise("Find out what this device is — nothing legitimate reaches a decoy.")
         }
     }
 }
@@ -97,27 +104,31 @@ fn camera_finding(ev: &Event) -> Finding {
             "Flaws are published for cameras with that software: CVE-2022-38970, CVE-2023-50685 and CVE-2024-5096.".into(),
         ],
     )
+    .advise("Update the camera's firmware. If there is no update, keep it off the internet.")
 }
 
 fn risky_port(ev: &Event) -> Option<Finding> {
     let port = ev.dst.rsplit(':').next()?.parse::<u16>().ok()?;
-    let (level, what) = match port {
-        5555 => (Level::Act, "Android debugging, which lets anyone install apps"),
-        23 | 2323 => (Level::Fix, "Telnet, an old way in that sends everything in the clear"),
+    let (level, what, advice) = match port {
+        5555 => (Level::Act, "Android debugging, which lets anyone install apps", "Turn off ADB / USB debugging on this device now."),
+        23 | 2323 => (Level::Fix, "Telnet, an old way in that sends everything in the clear", "Turn off Telnet on this device and use SSH instead."),
         _ => return None,
     };
-    Some(Finding::new(
-        level,
-        format!("{} has a risky door open", ev.src),
-        ev.src.clone(),
-        vec![format!("Port {port} is open on {}: {what}.", ev.src)],
-    ))
+    Some(
+        Finding::new(
+            level,
+            format!("{} has a risky door open", ev.src),
+            ev.src.clone(),
+            vec![format!("Port {port} is open on {}: {what}.", ev.src)],
+        )
+        .advise(advice),
+    )
 }
 
 /// Flags DNS names that look like command-and-control: oversized or deeply
 /// nested names (data smuggled out over DNS), and high-entropy registrable names
 /// (auto-generated domains malware uses to find its controller).
-fn dns_c2(domain: &str) -> Option<(Level, String, Vec<String>)> {
+fn dns_c2(domain: &str) -> Option<(Level, String, Vec<String>, &'static str)> {
     let d = domain.trim_end_matches('.');
     if d.len() < 8 || d.ends_with(".arpa") {
         return None;
@@ -135,6 +146,7 @@ fn dns_c2(domain: &str) -> Option<(Level, String, Vec<String>)> {
                 format!("{d} is an unusually large DNS name ({} characters, {} labels).", d.len(), labels.len()),
                 "Oversized or deeply nested lookups are how data is smuggled out over DNS.".into(),
             ],
+            "Block this domain below, then find the device making these lookups and clean it.",
         ));
     }
     let reg = labels.get(labels.len().checked_sub(2)?)?;
@@ -146,6 +158,7 @@ fn dns_c2(domain: &str) -> Option<(Level, String, Vec<String>)> {
                 format!("The name \"{reg}\" looks machine-generated (high-entropy), not a word a person would register."),
                 "Malware reaches auto-generated domains like this to find its controller.".into(),
             ],
+            "Keep an eye on it. If it keeps appearing, block the domain below.",
         ));
     }
     None
@@ -178,6 +191,7 @@ fn arp_finding(ev: &Event) -> Finding {
             "A device claiming an address that is not its own is a classic man-in-the-middle move.".into(),
         ],
     )
+    .advise("Treat it as a possible man-in-the-middle. Restart your router and unplug suspect devices one at a time to find it.")
 }
 
 #[cfg(test)]
@@ -188,7 +202,7 @@ mod tests {
     #[test]
     fn flags_dns_tunneling() {
         let long = format!("{}.exfil.example.com", "a".repeat(60));
-        assert!(matches!(dns_c2(&long), Some((Level::Fix, _, _))));
+        assert!(matches!(dns_c2(&long), Some((Level::Fix, _, _, _))));
         assert!(dns_c2("www.google.com").is_none());
         assert!(dns_c2("1.0.0.127.in-addr.arpa").is_none());
         // deeply nested but legitimate cloud name: many labels, none long
@@ -197,7 +211,7 @@ mod tests {
 
     #[test]
     fn flags_high_entropy_domains() {
-        assert!(matches!(dns_c2("x7k2q9z4w1p8mv3b.com"), Some((Level::Look, _, _))));
+        assert!(matches!(dns_c2("x7k2q9z4w1p8mv3b.com"), Some((Level::Look, _, _, _))));
         assert!(dns_c2("cloudflare.com").is_none());
         assert!(entropy("aaaa") < entropy("abcd"));
     }
