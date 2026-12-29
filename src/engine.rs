@@ -44,7 +44,7 @@ pub struct DnsView {
     pub total: u64,
     pub blocked: u64,
     pub top: Vec<DomainCount>,
-    pub countries: Vec<DomainCount>,
+    pub countries: Vec<CountryView>,
     pub recent: Vec<DnsLine>,
 }
 
@@ -52,6 +52,15 @@ pub struct DnsView {
 pub struct DomainCount {
     pub domain: String,
     pub count: u64,
+}
+
+/// One destination country with the domains that resolved there, so the Traffic
+/// view can answer "what is going to Australia?" and not just "how much".
+#[derive(Clone, Serialize)]
+pub struct CountryView {
+    pub cc: String,
+    pub count: u64,
+    pub domains: Vec<DomainCount>,
 }
 
 #[derive(Clone, Serialize)]
@@ -95,6 +104,7 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
     let mut total: u64 = 0;
     let mut blocked: u64 = 0;
     let mut countries: HashMap<String, u64> = HashMap::new();
+    let mut country_domains: HashMap<String, HashMap<String, u64>> = HashMap::new();
     let mut dns_log = if cfg.dns_history { DnsLog::open() } else { None };
     let threats: Vec<String> = cfg.dns_block.iter().map(|d| d.trim().to_lowercase()).filter(|d| !d.is_empty()).collect();
     let mut threat_seen: HashSet<String> = HashSet::new();
@@ -143,6 +153,7 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
                     blocked += 1;
                 } else if !ev.detail.is_empty() {
                     *countries.entry(ev.detail.clone()).or_default() += 1;
+                    *country_domains.entry(ev.detail.clone()).or_default().entry(ev.dst.clone()).or_default() += 1;
                 }
                 *counts.entry(ev.dst.clone()).or_default() += 1;
                 *per_dev.entry(ev.src.clone()).or_default().entry(ev.dst.clone()).or_default() += 1;
@@ -192,7 +203,7 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
             added = true;
         }
 
-        publish(&shared, &devices, &counts, &per_dev, &recent, total, blocked, &countries, &fresh, &findings).await;
+        publish(&shared, &devices, &counts, &per_dev, &recent, total, blocked, &countries, &country_domains, &fresh, &findings).await;
         if added {
             save(&findings);
         }
@@ -219,7 +230,7 @@ async fn enforce(cfg: &Config, f: &Finding) {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &HashMap<String, u64>, per_dev: &HashMap<String, HashMap<String, u64>>, recent: &VecDeque<DnsLine>, total: u64, blocked: u64, countries: &HashMap<String, u64>, fresh: &HashSet<String>, findings: &[Finding]) {
+async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &HashMap<String, u64>, per_dev: &HashMap<String, HashMap<String, u64>>, recent: &VecDeque<DnsLine>, total: u64, blocked: u64, countries: &HashMap<String, u64>, country_domains: &HashMap<String, HashMap<String, u64>>, fresh: &HashSet<String>, findings: &[Finding]) {
     let mut worst: HashMap<&str, Level> = HashMap::new();
     for f in findings {
         let e = worst.entry(f.device.as_str()).or_insert(f.level);
@@ -260,11 +271,19 @@ async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &Hash
     top.sort_by(|a, b| b.count.cmp(&a.count).then(a.domain.cmp(&b.domain)));
     top.truncate(TOP_DOMAINS);
 
-    let mut geo: Vec<DomainCount> = countries
+    let mut geo: Vec<CountryView> = countries
         .iter()
-        .map(|(c, n)| DomainCount { domain: c.clone(), count: *n })
+        .map(|(cc, n)| {
+            let mut domains: Vec<DomainCount> = country_domains
+                .get(cc)
+                .map(|m| m.iter().map(|(dm, c)| DomainCount { domain: dm.clone(), count: *c }).collect())
+                .unwrap_or_default();
+            domains.sort_by(|a, b| b.count.cmp(&a.count).then(a.domain.cmp(&b.domain)));
+            domains.truncate(8);
+            CountryView { cc: cc.clone(), count: *n, domains }
+        })
         .collect();
-    geo.sort_by(|a, b| b.count.cmp(&a.count).then(a.domain.cmp(&b.domain)));
+    geo.sort_by(|a, b| b.count.cmp(&a.count).then(a.cc.cmp(&b.cc)));
     geo.truncate(12);
 
     let mut st = shared.write().await;
