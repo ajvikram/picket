@@ -96,6 +96,8 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
     let mut blocked: u64 = 0;
     let mut countries: HashMap<String, u64> = HashMap::new();
     let mut dns_log = if cfg.dns_history { DnsLog::open() } else { None };
+    let threats: Vec<String> = cfg.dns_block.iter().map(|d| d.trim().to_lowercase()).filter(|d| !d.is_empty()).collect();
+    let mut threat_seen: HashSet<String> = HashSet::new();
     let mut findings: Vec<Finding> = Vec::new();
 
     while let Some(ev) = rx.recv().await {
@@ -143,6 +145,20 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
                 *per_dev.entry(ev.src.clone()).or_default().entry(ev.dst.clone()).or_default() += 1;
                 recent.push_front(DnsLine { ts: ev.ts, client: ev.src.clone(), domain: ev.dst.clone(), blocked: was_blocked });
                 recent.truncate(KEEP_DNS);
+                if !threats.is_empty() {
+                    let dom = ev.dst.to_lowercase();
+                    if matches_threat(&dom, &threats) && threat_seen.insert(dom) {
+                        new_finding = Some(Finding::new(
+                            Level::Act,
+                            format!("A device is reaching a flagged threat: {}", ev.dst),
+                            ev.dst.clone(),
+                            vec![
+                                format!("{} matches a domain you flagged as a threat. picket blocks it, but a device on your network still tried to reach it.", ev.dst),
+                                "That device may be compromised — find it and clean it.".into(),
+                            ],
+                        ));
+                    }
+                }
             }
             EventKind::HoneypotHit | EventKind::CameraRisk | EventKind::ArpSpoof => {}
         }
@@ -327,6 +343,11 @@ fn save(findings: &[Finding]) {
 
 fn history_path() -> std::path::PathBuf {
     data_dir().join("history.json")
+}
+
+/// True if `domain` is one of the flagged threats or a subdomain of one.
+fn matches_threat(domain: &str, threats: &[String]) -> bool {
+    threats.iter().any(|t| domain == t || domain.ends_with(&format!(".{t}")))
 }
 
 fn data_dir() -> std::path::PathBuf {
