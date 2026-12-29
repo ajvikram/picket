@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Something a collector observed on the network. Collectors only produce
@@ -59,4 +60,16 @@ pub enum Level {
 
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// Best-effort primary IPv4 of this host, so the scanner can skip itself and the
+/// engine can ignore decoy touches that are really this machine's own traffic.
+/// Connecting a UDP socket sends nothing; it only picks the default-route source.
+pub fn own_ip() -> Option<Ipv4Addr> {
+    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("8.8.8.8:80").ok()?;
+    match sock.local_addr().ok()?.ip() {
+        IpAddr::V4(v4) => Some(v4),
+        IpAddr::V6(_) => None,
+    }
 }

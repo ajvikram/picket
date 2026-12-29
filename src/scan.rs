@@ -26,9 +26,13 @@ pub fn spawn(cidr: String, tx: Sender<Event>) {
 }
 
 async fn sweep(addrs: Vec<Ipv4Addr>, tx: &Sender<Event>) {
+    let me = crate::model::own_ip();
     let limit = Arc::new(Semaphore::new(MAX_INFLIGHT));
     let mut tasks = Vec::new();
     for ip in addrs {
+        if Some(ip) == me {
+            continue;
+        }
         for port in PORTS {
             let permit = limit.clone().acquire_owned().await.expect("semaphore open");
             let tx = tx.clone();

@@ -23,3 +23,16 @@ honeypot_ports = [23, 80, 2323, 5555]
 # base_url = "http://127.0.0.1:11434/v1"
 # api_key = ""
 # model = "qwen2.5"
+
+# Push each finding to a webhook (e.g. an ntfy topic) so a headless picket
+# reaches you.
+# [notify]
+# webhook = "https://ntfy.sh/your-private-topic"
+
+# Run a command for findings at or above min_level. This is the enforcement
+# seam: the command can block at your router, add a Pi-hole rule, or anything.
+# The finding is in PICKET_FINDING (JSON), PICKET_LEVEL, PICKET_DEVICE, PICKET_TITLE.
+# min_level is "look", "fix" or "act".
+# [action]
+# command = ["/home/you/picket-block.sh"]
+# min_level = "act"

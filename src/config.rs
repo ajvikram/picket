@@ -1,3 +1,4 @@
+use crate::model::Level;
 use serde::Deserialize;
 use std::path::Path;
 
@@ -14,6 +15,29 @@ pub struct Config {
     pub scan_cidr: Option<String>,
     #[serde(default)]
     pub llm: Option<Llm>,
+    #[serde(default)]
+    pub notify: Option<Notify>,
+    #[serde(default)]
+    pub action: Option<Action>,
+}
+
+/// A webhook (e.g. an ntfy topic) that receives a line per finding.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Notify {
+    pub webhook: String,
+}
+
+/// A command picket runs for a finding at or above `min_level`. The enforcement
+/// seam: wire it to a router block, a Pi-hole rule, or your own script.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Action {
+    pub command: Vec<String>,
+    #[serde(default = "default_min_level")]
+    pub min_level: Level,
+}
+
+fn default_min_level() -> Level {
+    Level::Act
 }
 
 /// The bring-your-own-LLM endpoint. Any OpenAI-compatible server works: a
@@ -41,6 +65,8 @@ impl Default for Config {
             honeypot_ports: default_honeypot_ports(),
             scan_cidr: None,
             llm: None,
+            notify: None,
+            action: None,
         }
     }
 }

@@ -1,9 +1,9 @@
-use crate::config::Llm;
+use crate::config::Config;
 use crate::detect::Detector;
-use crate::llm;
 use crate::model::{Event, Finding};
+use crate::{llm, notify};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 use tokio::sync::mpsc::Receiver;
 use tokio::sync::RwLock;
@@ -27,10 +27,15 @@ pub fn new_state() -> Shared {
 
 /// The one place that turns events into findings. Detectors decide; the LLM, if
 /// configured, only explains what they already concluded.
-pub async fn run(mut rx: Receiver<Event>, shared: Shared, llm_cfg: Option<Llm>) {
+pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
     let mut detector = Detector::default();
+    let local: HashSet<String> = ["127.0.0.1".to_string(), "::1".to_string()]
+        .into_iter()
+        .chain(crate::model::own_ip().map(|ip| ip.to_string()))
+        .collect();
     while let Some(ev) = rx.recv().await {
-        let finding = detector.on(&ev);
+        // This machine scanning its own decoys is not an attacker.
+        let finding = if local.contains(&ev.src) { None } else { detector.on(&ev) };
         {
             let mut st = shared.write().await;
             if let crate::model::EventKind::DeviceSeen = ev.kind {
@@ -44,17 +49,34 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, llm_cfg: Option<Llm>) 
         }
 
         let Some(mut finding) = finding else { continue };
-        if let Some(cfg) = &llm_cfg {
-            match llm::explain(cfg, &finding).await {
+        if let Some(llm) = &cfg.llm {
+            match llm::explain(llm, &finding).await {
                 Ok(text) => finding.explain = Some(text),
                 Err(e) => eprintln!("picket: could not explain finding: {e}"),
             }
         }
         {
             let mut st = shared.write().await;
-            st.findings.push(finding);
+            st.findings.push(finding.clone());
         }
         save(&shared).await;
+
+        if let Some(n) = &cfg.notify {
+            if let Err(e) = notify::send(&n.webhook, &finding).await {
+                eprintln!("picket: notify failed: {e}");
+            }
+        }
+        if let Some(a) = &cfg.action {
+            if finding.level >= a.min_level {
+                let cmd = a.command.clone();
+                let f = finding.clone();
+                match tokio::task::spawn_blocking(move || crate::action::run(&cmd, &f)).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => eprintln!("picket: action failed: {e}"),
+                    Err(e) => eprintln!("picket: action task failed: {e}"),
+                }
+            }
+        }
     }
 }
 

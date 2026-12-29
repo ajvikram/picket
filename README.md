@@ -40,6 +40,12 @@ LLM.
 - It sees connections to its own decoys and, if you set `scan_cidr`, which ports
   answer on your network. A passive host cannot see other devices' traffic
   without sitting in the path, so picket does not try to.
+- **macOS note:** a background (launchd) agent on macOS cannot reach other
+  devices on the LAN — macOS Local Network Privacy blocks it, and a headless
+  agent cannot grant the permission. So the active scan works only when picket
+  runs from a Terminal that already has Local Network permission, or on Linux
+  (a Raspberry Pi). The decoys work everywhere, because inbound connections are
+  not restricted.
 - It reports; it does not block. Blocking needs a device in the traffic path.
 - Point it at a third-party LLM and finding summaries (device addresses, decoy
   details) leave your home. For privacy, use a local model.

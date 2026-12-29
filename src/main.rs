@@ -1,9 +1,11 @@
+mod action;
 mod config;
 mod detect;
 mod engine;
 mod honeypot;
 mod llm;
 mod model;
+mod notify;
 mod scan;
 mod web;
 
@@ -17,7 +19,7 @@ async fn main() -> anyhow::Result<()> {
     if let Some(cidr) = cfg.scan_cidr.clone() {
         scan::spawn(cidr, tx.clone());
     }
-    let engine = tokio::spawn(engine::run(rx, shared.clone(), cfg.llm.clone()));
+    let engine = tokio::spawn(engine::run(rx, shared.clone(), cfg.clone()));
 
     println!("picket is watching. Open http://{}", cfg.bind);
     if cfg.llm.is_none() {
@@ -86,5 +88,15 @@ mod tests {
         let mut d = Detector::default();
         let ev = Event::new(EventKind::DeviceSeen, "scan", "10.0.0.2", "answered");
         assert!(d.on(&ev).is_none());
+    }
+
+    #[test]
+    fn action_runs_the_command_and_reports_failure() {
+        use crate::action;
+        use crate::model::Finding;
+        let f = Finding::new(Level::Act, "t", "10.0.0.5", vec!["e".into()]);
+        assert!(action::run(&["true".to_string()], &f).is_ok());
+        assert!(action::run(&["false".to_string()], &f).is_err());
+        assert!(action::run(&[], &f).is_err());
     }
 }
