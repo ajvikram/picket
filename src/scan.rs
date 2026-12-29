@@ -3,16 +3,18 @@ use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpStream;
+use tokio::process::Command;
 use tokio::sync::mpsc::Sender;
 use tokio::sync::Semaphore;
 
-const PORTS: [u16; 5] = [22, 23, 80, 554, 5555];
+const PORTS: [u16; 6] = [22, 23, 80, 443, 554, 5555];
 const CONNECT_WAIT: Duration = Duration::from_millis(600);
 const RESCAN_EVERY: Duration = Duration::from_secs(3600);
-const MAX_INFLIGHT: usize = 128;
+const MAX_INFLIGHT: usize = 96;
 
-/// Periodically probes a private /24 for reachable ports. This is active but
-/// read-only: it opens a connection and drops it, changing nothing.
+/// Periodically finds the live devices on a private /24: a device counts if it
+/// answers a ping or a connection. Each is named by reverse DNS where the router
+/// knows it. Read-only: it opens a connection and drops it, changing nothing.
 pub fn spawn(cidr: String, tx: Sender<Event>) {
     tokio::spawn(async move {
         loop {
@@ -33,25 +35,64 @@ async fn sweep(addrs: Vec<Ipv4Addr>, tx: &Sender<Event>) {
         if Some(ip) == me {
             continue;
         }
-        for port in PORTS {
-            let permit = limit.clone().acquire_owned().await.expect("semaphore open");
-            let tx = tx.clone();
-            tasks.push(tokio::spawn(async move {
-                let _permit = permit;
-                if tokio::time::timeout(CONNECT_WAIT, TcpStream::connect((ip, port))).await.is_ok_and(|r| r.is_ok()) {
-                    let _ = tx.send(Event::new(EventKind::DeviceSeen, "scan", ip.to_string(), "answered a connection")).await;
-                    let _ = tx.send(Event::new(EventKind::OpenPort, ip.to_string(), format!("{ip}:{port}"), format!("port {port} is open"))).await;
-                }
-            }));
-        }
+        let permit = limit.clone().acquire_owned().await.expect("semaphore open");
+        let tx = tx.clone();
+        tasks.push(tokio::spawn(async move {
+            let _permit = permit;
+            let open = open_ports(ip).await;
+            if open.is_empty() && !pings(ip).await {
+                return;
+            }
+            let name = reverse(ip).await.unwrap_or_default();
+            let _ = tx.send(Event::new(EventKind::DeviceSeen, "scan", ip.to_string(), name)).await;
+            for port in open {
+                let _ = tx.send(Event::new(EventKind::OpenPort, ip.to_string(), format!("{ip}:{port}"), format!("port {port} is open"))).await;
+            }
+        }));
     }
     for t in tasks {
         let _ = t.await;
     }
 }
 
-/// Expands a private /24 into its usable host addresses. Only private ranges
-/// are allowed, so picket never scans the public internet.
+async fn open_ports(ip: Ipv4Addr) -> Vec<u16> {
+    let mut open = Vec::new();
+    for port in PORTS {
+        if tokio::time::timeout(CONNECT_WAIT, TcpStream::connect((ip, port))).await.is_ok_and(|r| r.is_ok()) {
+            open.push(port);
+        }
+    }
+    open
+}
+
+/// True if the host answers one ICMP echo. Uses the system `ping`, which is
+/// unprivileged on Linux, so no raw-socket capability is needed for discovery.
+async fn pings(ip: Ipv4Addr) -> bool {
+    Command::new("ping")
+        .args(["-c", "1", "-W", "1", &ip.to_string()])
+        .output()
+        .await
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// The device's name by reverse DNS, as the router knows it, or None.
+async fn reverse(ip: Ipv4Addr) -> Option<String> {
+    let out = Command::new("getent").args(["hosts", &ip.to_string()]).output().await.ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let name = text.split_whitespace().nth(1)?.trim_end_matches('.').to_string();
+    if name.is_empty() || name == ip.to_string() {
+        None
+    } else {
+        Some(name)
+    }
+}
+
+/// Expands a private /24 into its usable host addresses. Only private ranges are
+/// allowed, so picket never scans the public internet.
 fn hosts(cidr: &str) -> anyhow::Result<Vec<Ipv4Addr>> {
     let (base, bits) = cidr.split_once('/').ok_or_else(|| anyhow::anyhow!("expected a.b.c.0/24"))?;
     if bits.trim() != "24" {

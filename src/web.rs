@@ -173,7 +173,7 @@ for(const b of document.querySelectorAll('.tabs button')){
 }
 
 function pane(v){
-  const says=[v.kind,v.ip,v.ports&&v.ports.length?"ports "+v.ports.join(", "):"",v.level?words[v.level]:""].filter(Boolean).join(" · ");
+  const says=[v.name,v.kind,v.ip,v.ports&&v.ports.length?"ports "+v.ports.join(", "):"",v.level?words[v.level]:""].filter(Boolean).join(" · ");
   const p=el("div","pane "+(v.level||""));p.setAttribute("aria-label",says);p.append(icon(iconOf(v.kind)));return p;
 }
 
@@ -223,8 +223,8 @@ function devices(s){
   const list=el("div","devlist");
   [...s.devices].sort((a,b)=>(rank[b.level]??-1)-(rank[a.level]??-1)||a.ip.localeCompare(b.ip,undefined,{numeric:true})).forEach(v=>{
     const row=el("div","dev");row.append(pane(v));
-    const mid=el("div");mid.append(Object.assign(el("b"),{textContent:v.kind}));
-    mid.append(el("div","sub",v.ip+(v.ports&&v.ports.length?"  ·  ports "+v.ports.join(", "):"")));
+    const mid=el("div");mid.append(Object.assign(el("b"),{textContent:v.name||v.kind}));
+    mid.append(el("div","sub",(v.name?v.kind+"  ·  ":"")+v.ip+(v.ports&&v.ports.length?"  ·  ports "+v.ports.join(", "):"")));
     row.append(mid);row.append(v.level?el("span","flag "+v.level,words[v.level]):el("span","sub",ago(v.last)));
     list.append(row);
   });

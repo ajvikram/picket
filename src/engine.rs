@@ -25,6 +25,7 @@ pub struct State {
 #[derive(Clone, Serialize)]
 pub struct DeviceView {
     pub ip: String,
+    pub name: String,
     pub kind: String,
     pub ports: Vec<u16>,
     pub level: Option<Level>,
@@ -61,6 +62,7 @@ pub fn new_state(traps: Vec<u16>, since: i64) -> Shared {
 struct Dev {
     ports: BTreeSet<u16>,
     last: i64,
+    name: String,
 }
 
 /// The one place that turns events into the dashboard. Detectors decide
@@ -81,7 +83,11 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
     while let Some(ev) = rx.recv().await {
         match ev.kind {
             EventKind::DeviceSeen => {
-                devices.entry(ev.dst.clone()).or_default().last = ev.ts;
+                let d = devices.entry(ev.dst.clone()).or_default();
+                d.last = ev.ts;
+                if !ev.detail.is_empty() {
+                    d.name = ev.detail.clone();
+                }
             }
             EventKind::OpenPort => {
                 if let Some(port) = ev.dst.rsplit(':').next().and_then(|p| p.parse().ok()) {
@@ -153,6 +159,7 @@ async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &Hash
         .iter()
         .map(|(ip, d)| DeviceView {
             ip: ip.clone(),
+            name: d.name.clone(),
             kind: kind_from_ports(&d.ports),
             ports: d.ports.iter().copied().collect(),
             level: worst.get(ip.as_str()).copied(),
