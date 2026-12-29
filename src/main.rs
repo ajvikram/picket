@@ -23,6 +23,9 @@ async fn main() -> anyhow::Result<()> {
     if let Some(cidr) = cfg.scan_cidr.clone() {
         scan::spawn(cidr, tx.clone());
     }
+    for cidr in &cfg.scan_cidrs {
+        scan::spawn(cidr.clone(), tx.clone());
+    }
     if let Some(log) = cfg.dns_log.clone() {
         dns::spawn(log, tx.clone());
     }

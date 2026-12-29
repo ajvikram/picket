@@ -13,6 +13,10 @@ pub struct Config {
     /// A private /24 to scan, e.g. "192.168.86.0/24". None means no scan.
     #[serde(default)]
     pub scan_cidr: Option<String>,
+    /// More private /24s to scan, e.g. your main router's network as well as
+    /// the mesh. Each is scanned the same way.
+    #[serde(default)]
+    pub scan_cidrs: Vec<String>,
     #[serde(default)]
     pub llm: Option<Llm>,
     #[serde(default)]
@@ -103,6 +107,7 @@ impl Default for Config {
             bind: default_bind(),
             honeypot_ports: default_honeypot_ports(),
             scan_cidr: None,
+            scan_cidrs: Vec::new(),
             llm: None,
             notify: None,
             action: None,
