@@ -19,6 +19,16 @@ pub struct Config {
     pub notify: Option<Notify>,
     #[serde(default)]
     pub action: Option<Action>,
+    /// A secret that the local page must carry (as ?k=KEY). Left out, picket
+    /// generates one at startup and prints the URL with it.
+    #[serde(default)]
+    pub web_key: Option<String>,
+    /// A DNS query log to tail (dnsmasq/Pi-hole/AdGuard). Left out, no DNS.
+    #[serde(default)]
+    pub dns_log: Option<String>,
+    /// Domains to flag when they appear in the DNS log (substring match).
+    #[serde(default)]
+    pub dns_watch: Vec<String>,
 }
 
 /// A webhook (e.g. an ntfy topic) that receives a line per finding.
@@ -67,6 +77,9 @@ impl Default for Config {
             llm: None,
             notify: None,
             action: None,
+            web_key: None,
+            dns_log: None,
+            dns_watch: Vec::new(),
         }
     }
 }

@@ -1,6 +1,7 @@
 mod action;
 mod config;
 mod detect;
+mod dns;
 mod engine;
 mod honeypot;
 mod llm;
@@ -12,6 +13,7 @@ mod web;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cfg = config::load()?;
+    let key = cfg.web_key.clone().unwrap_or_else(model::random_key);
     let (tx, rx) = tokio::sync::mpsc::channel(1024);
 
     let traps = honeypot::spawn(cfg.honeypot_ports.clone(), tx.clone()).await;
@@ -20,15 +22,18 @@ async fn main() -> anyhow::Result<()> {
     if let Some(cidr) = cfg.scan_cidr.clone() {
         scan::spawn(cidr, tx.clone());
     }
+    if let Some(log) = cfg.dns_log.clone() {
+        dns::spawn(log, tx.clone());
+    }
     let engine = tokio::spawn(engine::run(rx, shared.clone(), cfg.clone()));
 
-    println!("picket is watching. Open http://{}", cfg.bind);
+    println!("picket is watching. Open http://{}/?k={key}", cfg.bind);
     if cfg.llm.is_none() {
         println!("No LLM configured; findings show without a plain-language explanation.");
     }
 
     tokio::select! {
-        r = web::serve(&cfg.bind, shared.clone()) => r?,
+        r = web::serve(&cfg.bind, shared.clone(), key) => r?,
         _ = tokio::signal::ctrl_c() => println!("\npicket stopping."),
     }
     engine.abort();

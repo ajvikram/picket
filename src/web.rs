@@ -1,16 +1,24 @@
-use crate::engine::{Shared, State};
+use crate::engine::Shared;
 use axum::extract::State as AxState;
-use axum::response::Html;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 
-/// Serves the homeowner page and a JSON view of the current state. Bind stays on
-/// loopback or the private tailnet by default so nothing is exposed off it.
-pub async fn serve(bind: &str, shared: Shared) -> anyhow::Result<()> {
+#[derive(Clone)]
+struct Ctx {
+    shared: Shared,
+    key: String,
+}
+
+/// Serves the homeowner page and a JSON view of the current state. The data
+/// endpoint requires the secret key, so the page is safe to reach over the
+/// network; the page itself carries the key as ?k=KEY.
+pub async fn serve(bind: &str, shared: Shared, key: String) -> anyhow::Result<()> {
     let app = Router::new()
         .route("/", get(index))
         .route("/state", get(state))
-        .with_state(shared);
+        .with_state(Ctx { shared, key });
     let listener = tokio::net::TcpListener::bind(bind).await?;
     axum::serve(listener, app).await?;
     Ok(())
@@ -20,8 +28,12 @@ async fn index() -> Html<&'static str> {
     Html(PAGE)
 }
 
-async fn state(AxState(shared): AxState<Shared>) -> Json<State> {
-    Json(shared.read().await.clone())
+async fn state(AxState(ctx): AxState<Ctx>, headers: HeaderMap) -> Response {
+    let given = headers.get("x-picket-key").and_then(|v| v.to_str().ok());
+    if !ctx.key.is_empty() && given != Some(ctx.key.as_str()) {
+        return (StatusCode::UNAUTHORIZED, "bad or missing key").into_response();
+    }
+    Json(ctx.shared.read().await.clone()).into_response()
 }
 
 const PAGE: &str = r##"<!doctype html>
@@ -99,6 +111,7 @@ body[data-state=act]{--accent:var(--act)}
 </div>
 <script>
 {
+const key = new URLSearchParams(location.search).get('k') || '';
 const words={look:"Take a look",fix:"Fix when you can",act:"Do this now"};
 const rank={look:0,fix:1,act:2};
 const el=(t,c,txt)=>{const n=document.createElement(t);if(c)n.className=c;if(txt!=null)n.textContent=txt;return n;};
@@ -164,7 +177,7 @@ function render(s){
 }
 
 async function tick(){
-  try{const s=await (await fetch("/state")).json();render(s);}
+  try{const s=await (await fetch("/state",{headers:{"X-Picket-Key":key}})).json();render(s);}
   catch(e){document.getElementById("title").textContent="Picket has stopped";
     document.getElementById("sub").textContent="Start it again to watch your network.";}
   setTimeout(tick,3000);

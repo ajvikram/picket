@@ -73,3 +73,13 @@ pub fn own_ip() -> Option<Ipv4Addr> {
         IpAddr::V6(_) => None,
     }
 }
+
+/// A random hex secret for the local page, from the OS random source.
+pub fn random_key() -> String {
+    use std::io::Read;
+    let mut buf = [0u8; 16];
+    if std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut buf)).is_ok() {
+        return buf.iter().map(|b| format!("{b:02x}")).collect();
+    }
+    format!("{:016x}", now() as u64)
+}

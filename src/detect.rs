@@ -4,22 +4,40 @@ use std::collections::HashMap;
 const TEMPO_WINDOW: i64 = 10;
 const TEMPO_HITS: usize = 5;
 
-/// Carries the little state the rules need between events (so far, only the
-/// timing of recent decoy hits per source, for the automation heuristic).
+/// Carries the little state the rules need between events: the timing of recent
+/// decoy hits per source (for the automation heuristic), and the domains to flag
+/// in the DNS log.
 #[derive(Default)]
 pub struct Detector {
     decoy_hits: HashMap<String, Vec<i64>>,
+    dns_watch: Vec<String>,
 }
 
 impl Detector {
+    pub fn new(dns_watch: Vec<String>) -> Self {
+        Detector { decoy_hits: HashMap::new(), dns_watch }
+    }
+
     /// Turns one event into at most one grounded finding using fixed rules.
     /// No model runs here: the decision is deterministic and carries evidence.
     pub fn on(&mut self, ev: &Event) -> Option<Finding> {
         match ev.kind {
             EventKind::HoneypotHit => Some(self.on_decoy(ev)),
             EventKind::OpenPort => risky_port(ev),
-            EventKind::DeviceSeen | EventKind::DnsQuery => None,
+            EventKind::DnsQuery => self.on_dns(ev),
+            EventKind::DeviceSeen => None,
         }
+    }
+
+    fn on_dns(&self, ev: &Event) -> Option<Finding> {
+        let domain = &ev.dst;
+        let hit = self.dns_watch.iter().find(|w| domain.contains(w.as_str()))?;
+        Some(Finding::new(
+            Level::Fix,
+            format!("{} looked up a watched domain", ev.src),
+            ev.src.clone(),
+            vec![format!("{} asked DNS for {domain} (matches watch: {hit}).", ev.src)],
+        ))
     }
 
     fn on_decoy(&mut self, ev: &Event) -> Finding {

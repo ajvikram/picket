@@ -32,7 +32,17 @@ honeypot_ports = [23, 80, 2323, 5555]
 # Run a command for findings at or above min_level. This is the enforcement
 # seam: the command can block at your router, add a Pi-hole rule, or anything.
 # The finding is in PICKET_FINDING (JSON), PICKET_LEVEL, PICKET_DEVICE, PICKET_TITLE.
-# min_level is "look", "fix" or "act".
+# min_level is "look", "fix" or "act". A ready ufw blocker ships in scripts/.
 # [action]
-# command = ["/home/you/picket-block.sh"]
+# command = ["/home/you/picket/scripts/block-ufw.sh"]
 # min_level = "act"
+
+# The local page requires this secret as ?k=KEY. Leave it out and picket makes
+# one each start and prints the URL with it. Set it to keep a stable link.
+# web_key = "pick-your-own-long-secret"
+
+# Tail a DNS query log (dnsmasq, Pi-hole or AdGuard) to see where devices reach
+# out. Needs a log to read; picket does not intercept DNS itself.
+# dns_log = "/var/log/dnsmasq.log"
+# Flag a DNS lookup when the domain contains any of these (substring match).
+# dns_watch = ["known-bad.example", "coin-miner"]

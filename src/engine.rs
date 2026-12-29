@@ -30,7 +30,7 @@ pub fn new_state(traps: Vec<u16>, since: i64) -> Shared {
 /// The one place that turns events into findings. Detectors decide; the LLM, if
 /// configured, only explains what they already concluded.
 pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
-    let mut detector = Detector::default();
+    let mut detector = Detector::new(cfg.dns_watch.clone());
     let local: HashSet<String> = ["127.0.0.1".to_string(), "::1".to_string()]
         .into_iter()
         .chain(crate::model::own_ip().map(|ip| ip.to_string()))
