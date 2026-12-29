@@ -160,7 +160,7 @@ async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &Hash
         .map(|(ip, d)| DeviceView {
             ip: ip.clone(),
             name: d.name.clone(),
-            kind: kind_from_ports(&d.ports),
+            kind: kind(&d.name, &d.ports),
             ports: d.ports.iter().copied().collect(),
             level: worst.get(ip.as_str()).copied(),
             last: d.last,
@@ -180,19 +180,37 @@ async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &Hash
     st.dns = DnsView { total, top, recent: recent.iter().take(40).cloned().collect() };
 }
 
-/// A rough kind from the ports a device answered on, so the list reads for a
-/// non-expert without a full device fingerprint.
-fn kind_from_ports(ports: &BTreeSet<u16>) -> String {
-    if ports.contains(&5555) {
-        "Streaming box / Android".into()
+/// A rough kind, guessed from the reverse-DNS name first and the open ports
+/// second, so the house groups devices the way a person would.
+fn kind(name: &str, ports: &BTreeSet<u16>) -> String {
+    let n = name.to_lowercase();
+    let has = |pats: &[&str]| pats.iter().any(|p| n.contains(p));
+    if has(&["iphone", "ipad", "pixel", "galaxy", "-phone", "android"]) {
+        "Phone or tablet".into()
+    } else if has(&["apple-tv", "appletv", "directv", "roku", "firetv", "fire-tv", "chromecast", "shield", "-tv"]) {
+        "TV or box".into()
+    } else if has(&["soundbar", "speaker", "sonos", "bose", "homepod", "nest-audio", "nest-mini", "echo"]) {
+        "Speaker".into()
+    } else if has(&["camera", "ipcam", "webcam", "doorbell", "nestcam", "wyze", "hipcam"]) {
+        "Camera".into()
+    } else if has(&["printer", "epson", "canon", "brother", "kyocera", "officejet"]) {
+        "Printer".into()
+    } else if has(&["macbook", "imac", "-mac", "mac.", "laptop", "desktop", "-pc", "server", "-nas"]) {
+        "Computer".into()
+    } else if has(&["nest-wifi", "eero", "router", "gateway", "orbi", "unifi"]) {
+        "Router or Wi-Fi".into()
+    } else if has(&["myq", "plug", "kasa", "shelly", "tasmota", "bulb", "thermostat", "-lock", "charger"]) {
+        "Smart home".into()
+    } else if ports.contains(&5555) {
+        "TV or box".into()
     } else if ports.contains(&554) {
         "Camera".into()
     } else if ports.contains(&23) || ports.contains(&2323) {
-        "Device with Telnet".into()
+        "Smart home".into()
     } else if ports.contains(&22) {
-        "Computer or server".into()
+        "Computer".into()
     } else if ports.contains(&80) || ports.contains(&443) {
-        "Web device or router".into()
+        "Router or Wi-Fi".into()
     } else {
         "Device".into()
     }

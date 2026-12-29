@@ -115,6 +115,9 @@ body[data-state=look]{--accent:var(--look)}body[data-state=fix]{--accent:var(--f
 <g id="i-computer" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="5" width="15" height="10" rx="1.5"/><path d="M2.5 19h19"/></g>
 <g id="i-plug" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></g>
 <g id="i-wifi" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10a12 12 0 0 1 17 0M6.8 13.4a7.4 7.4 0 0 1 10.4 0M10 16.7a3 3 0 0 1 4 0M12 19.5h.01"/></g>
+<g id="i-phone" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18.5h2"/></g>
+<g id="i-speaker" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="2.5"/><circle cx="12" cy="14" r="3.2"/><path d="M12 7h.01"/></g>
+<g id="i-printer" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9V3.5h10V9M7 17H4V9h16v8h-3"/><path d="M7 14h10v6.5H7z"/></g>
 <g id="i-unknown" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 9a3.5 3.5 0 1 1 5 3.2c-1 .5-1.5 1.1-1.5 2.3M12 18.5h.01"/></g>
 </defs></svg>
 <div class="wide">
@@ -153,11 +156,13 @@ const key = new URLSearchParams(location.search).get('k') || '';
 const words={look:"Take a look",fix:"Fix when you can",act:"Do this now"};
 const rank={look:0,fix:1,act:2};
 const floors=[
- ["TVs and boxes",{"Streaming box / Android":"tv"}],
+ ["Phones and tablets",{"Phone or tablet":"phone"}],
+ ["TVs and boxes",{"TV or box":"tv"}],
+ ["Speakers",{"Speaker":"speaker"}],
  ["Cameras",{"Camera":"camera"}],
- ["Computers",{"Computer or server":"computer"}],
- ["Routers and web",{"Web device or router":"wifi"}],
- ["Smart home",{"Device with Telnet":"plug"}],
+ ["Computers and printers",{"Computer":"computer","Printer":"printer"}],
+ ["Routers and Wi-Fi",{"Router or Wi-Fi":"wifi"}],
+ ["Smart home",{"Smart home":"plug"}],
  ["Other",{"Device":"unknown"}],
 ];
 const floorOf=k=>floors.find(f=>f[1][k])||floors.at(-1);
