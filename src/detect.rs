@@ -124,7 +124,10 @@ fn dns_c2(domain: &str) -> Option<(Level, String, Vec<String>)> {
     }
     let labels: Vec<&str> = d.split('.').collect();
     let longest = labels.iter().map(|l| l.len()).max().unwrap_or(0);
-    if d.len() > 80 || labels.len() > 7 || longest > 40 {
+    // A long single label (encoded data) or an extreme total length is the real
+    // tunneling signal. Label COUNT alone is not: cloud names nest deeply
+    // (region.service.prod.account...) and are perfectly legitimate.
+    if longest > 40 || d.len() > 100 {
         return Some((
             Level::Fix,
             format!("Possible DNS tunneling: {d}"),
@@ -188,6 +191,8 @@ mod tests {
         assert!(matches!(dns_c2(&long), Some((Level::Fix, _, _))));
         assert!(dns_c2("www.google.com").is_none());
         assert!(dns_c2("1.0.0.127.in-addr.arpa").is_none());
+        // deeply nested but legitimate cloud name: many labels, none long
+        assert!(dns_c2("cell2.stores.us-east-1.prod.mt.paets.advertising.amazon.dev").is_none());
     }
 
     #[test]

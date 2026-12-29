@@ -22,11 +22,30 @@ pub async fn serve(bind: &str, shared: Shared, key: String, action: Option<Actio
     let app = Router::new()
         .route("/", get(index))
         .route("/state", get(state))
+        .route("/history", get(history))
         .route("/block", post(block))
         .with_state(Ctx { shared, key, action });
     let listener = tokio::net::TcpListener::bind(bind).await?;
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+#[derive(Deserialize)]
+struct HistReq {
+    q: Option<String>,
+    limit: Option<usize>,
+}
+
+/// Searches the persistent DNS log, so a lookup from minutes or hours ago can be
+/// found. Requires the secret key, like /state.
+async fn history(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(r): Query<HistReq>) -> Response {
+    let given = headers.get("x-picket-key").and_then(|v| v.to_str().ok());
+    if !ctx.key.is_empty() && given != Some(ctx.key.as_str()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let q = r.q.unwrap_or_default();
+    let limit = r.limit.unwrap_or(300).min(1000);
+    Json(crate::engine::search_dns_log(&q, limit)).into_response()
 }
 
 #[derive(Deserialize)]
@@ -155,6 +174,8 @@ body[data-state=look]{--accent:var(--look)}body[data-state=fix]{--accent:var(--f
 @keyframes pul{from{r:2;opacity:.6}to{r:10;opacity:0}}
 .tip{position:fixed;z-index:50;background:#0d0b1a;color:#fff;border:1px solid #ffffff22;border-radius:8px;padding:5px 9px;font-size:.82rem;pointer-events:none;opacity:0;transition:opacity .1s;white-space:nowrap}
 .tip.on{opacity:1}
+.search{width:100%;box-sizing:border-box;background:#1a1733;border:1px solid #ffffff22;color:#fff;border-radius:10px;padding:10px 12px;font:inherit}
+.search::placeholder{color:var(--soft)}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <g id="i-tv" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="1.5"/><path d="M8 20.5h8"/></g>
@@ -181,6 +202,7 @@ body[data-state=look]{--accent:var(--look)}body[data-state=fix]{--accent:var(--f
       <button role="tab" data-tab="devices">Devices<span class="n" id="n-dev"></span></button>
       <button role="tab" data-tab="traffic">Traffic<span class="n" id="n-dns"></span></button>
       <button role="tab" data-tab="threats">Threats<span class="n" id="n-thr"></span></button>
+      <button role="tab" data-tab="history">History</button>
     </div>
     <div class="key">
       <span><i style="background:var(--lit)"></i>normal</span>
@@ -193,6 +215,7 @@ body[data-state=look]{--accent:var(--look)}body[data-state=fix]{--accent:var(--f
   <section id="devices" hidden></section>
   <section id="traffic" hidden></section>
   <section id="threats" hidden></section>
+  <section id="history" hidden></section>
   <div class="note">One view of your home network: the devices on it, where they reach out, and anyone touching a decoy. Picket changes nothing and reads no passwords.</div>
 </div>
 <svg id="tip-holder" style="display:none"></svg>
@@ -257,9 +280,28 @@ function icon(name){const ns="http://www.w3.org/2000/svg",svg=document.createEle
 
 for(const b of document.querySelectorAll('.tabs button')){
   b.onclick=()=>{tab=b.dataset.tab;for(const x of document.querySelectorAll('.tabs button'))x.setAttribute('aria-selected',String(x===b));
-    for(const id of ['overview','devices','traffic','threats'])document.getElementById(id).hidden=(id!==tab);};
+    for(const id of ['overview','devices','traffic','threats','history'])document.getElementById(id).hidden=(id!==tab);};
 }
 
+(function(){
+  const h=document.getElementById("history");
+  const box=el("input","search");box.type="search";box.placeholder="Search a domain or IP — blank shows the latest";box.setAttribute("aria-label","Search DNS history");
+  const note=el("div","sub");note.style.margin=".2rem 0 .7rem";note.textContent="Every DNS lookup picket has seen, newest first. Blocked ones are struck through.";
+  const out=el("div","feed");
+  h.append(box,note,out);
+  let t;
+  async function run(){
+    try{
+      const q=encodeURIComponent(box.value.trim());
+      const rows=await (await fetch("/history?limit=300&q="+q,{headers:{"X-Picket-Key":key}})).json();
+      out.textContent="";
+      if(!rows.length){out.append(el("div","sub","No matching lookups in the log yet."));return;}
+      rows.forEach(l=>{const row=el("div",l.blocked?"blocked":"");const when=new Date(l.ts*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});row.append(el("span","ip",l.client),el("span","d",l.domain),l.blocked?el("span","blk","blocked"):el("span",null,when));out.append(row);});
+    }catch(e){out.textContent="";out.append(el("div","sub","Could not read the log."));}
+  }
+  box.addEventListener("input",()=>{clearTimeout(t);t=setTimeout(run,300);});
+  document.querySelector('.tabs button[data-tab="history"]').addEventListener("click",run,{once:true});
+})();
 function pane(v){
   const says=[v.name,v.kind,v.count>1?"x"+v.count:"",v.ip,v.ports&&v.ports.length?"ports "+v.ports.join(", "):"",v.level?words[v.level]:""].filter(Boolean).join(" · ");
   const p=el("div","pane "+(v.level||"")+(v.new?" new":""));p.setAttribute("aria-label",says);p.append(icon(iconOf(v.kind)));return p;

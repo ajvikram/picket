@@ -336,6 +336,48 @@ fn data_dir() -> std::path::PathBuf {
     std::path::Path::new(&base).join(".picket")
 }
 
+/// One line of the DNS history, for the dashboard's search.
+#[derive(Serialize)]
+pub struct HistLine {
+    pub ts: i64,
+    pub client: String,
+    pub domain: String,
+    pub blocked: bool,
+}
+
+/// Searches the DNS log newest-first for lines whose domain or client contains
+/// `q` (case-insensitive). An empty `q` returns the most recent lines. Reads the
+/// current file then the rolled-over one, stopping at `limit`.
+pub fn search_dns_log(q: &str, limit: usize) -> Vec<HistLine> {
+    let q = q.to_lowercase();
+    let mut out = Vec::new();
+    for path in [data_dir().join("dns.log"), data_dir().join("dns.log.1")] {
+        if out.len() >= limit {
+            break;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for line in text.lines().rev() {
+            if out.len() >= limit {
+                break;
+            }
+            let mut it = line.split('\t');
+            let (Some(ts), Some(client), Some(domain), Some(tag)) = (it.next(), it.next(), it.next(), it.next()) else {
+                continue;
+            };
+            if !q.is_empty() && !domain.to_lowercase().contains(&q) && !client.contains(&q) {
+                continue;
+            }
+            let Ok(ts) = ts.parse::<i64>() else {
+                continue;
+            };
+            out.push(HistLine { ts, client: client.to_string(), domain: domain.to_string(), blocked: tag == "blocked" });
+        }
+    }
+    out
+}
+
 const DNS_LOG_CAP: u64 = 20 * 1024 * 1024;
 
 /// Appends every DNS lookup to a rolling file, so an alert that arrives minutes
