@@ -29,23 +29,32 @@ async fn main() -> anyhow::Result<()> {
     if let Some(log) = cfg.dns_log.clone() {
         dns::spawn(log, tx.clone());
     }
+    let geoip = std::sync::Arc::new(cfg.geoip_db.as_ref().and_then(|p| {
+        match maxminddb::Reader::open_readfile(p) {
+            Ok(r) => {
+                println!("GeoIP country labels on.");
+                Some(r)
+            }
+            Err(e) => {
+                eprintln!("picket: geoip_db {p}: {e}");
+                None
+            }
+        }
+    }));
+    if geoip.is_some() {
+        let geoip = geoip.clone();
+        let shared = shared.clone();
+        tokio::spawn(async move {
+            if let Some(cc) = public_country(geoip.as_ref().as_ref()).await {
+                shared.write().await.home = cc;
+            }
+        });
+    }
     if cfg.dns_serve {
         let block = std::sync::Arc::new(dnsserver::blocklist(&cfg.dns_block, &cfg.dns_block_file));
         if !block.is_empty() {
             println!("DNS blocking {} domains.", block.len());
         }
-        let geoip = std::sync::Arc::new(cfg.geoip_db.as_ref().and_then(|p| {
-            match maxminddb::Reader::open_readfile(p) {
-                Ok(r) => {
-                    println!("GeoIP country labels on.");
-                    Some(r)
-                }
-                Err(e) => {
-                    eprintln!("picket: geoip_db {p}: {e}");
-                    None
-                }
-            }
-        }));
         dnsserver::spawn(cfg.dns_bind.clone(), cfg.dns_port, cfg.dns_upstream.clone(), cfg.dns_doh.clone(), geoip, block, tx.clone());
     }
     if let (Some(hours), Some(n)) = (cfg.digest_hours, cfg.notify.clone()) {
@@ -79,6 +88,17 @@ async fn main() -> anyhow::Result<()> {
     }
     engine.abort();
     Ok(())
+}
+
+/// Best-effort: ask a public service for our egress IP, then label its country
+/// from the GeoIP database, so the map's home marker sits in the right place.
+/// Sends no personal data — the request only reveals the IP it comes from.
+async fn public_country(reader: Option<&maxminddb::Reader<Vec<u8>>>) -> Option<String> {
+    let reader = reader?;
+    let text = reqwest::get("https://api.ipify.org").await.ok()?.text().await.ok()?;
+    let ip: std::net::IpAddr = text.trim().parse().ok()?;
+    let found: Result<maxminddb::geoip2::Country, _> = reader.lookup(ip);
+    found.ok().and_then(|c| c.country).and_then(|c| c.iso_code).map(|s| s.to_string())
 }
 
 #[cfg(test)]

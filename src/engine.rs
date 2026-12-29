@@ -20,6 +20,9 @@ pub struct State {
     pub dns: DnsView,
     pub traps: Vec<u16>,
     pub since: i64,
+    /// Two-letter country of this network's public IP, for the map's home
+    /// marker. Empty until detected; the page falls back to the US.
+    pub home: String,
 }
 
 #[derive(Clone, Serialize)]

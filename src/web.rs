@@ -216,7 +216,7 @@ const iconOf=k=>floorOf(k)[1][k]||"unknown";
 let tab="overview";
 const el=(t,c,txt)=>{const n=document.createElement(t);if(c)n.className=c;if(txt!=null)n.textContent=txt;return n;};
 const ago=ts=>{if(!ts)return"";const s=Math.max(0,Math.floor(Date.now()/1000)-ts);if(s<60)return"just now";if(s<3600)return Math.floor(s/60)+"m ago";if(s<86400)return Math.floor(s/3600)+"h ago";return Math.floor(s/86400)+"d ago";};
-const HOME=[39,-98];
+let homeCC="US";
 const CENT={US:[39,-98],CA:[56,-106],MX:[23,-102],BR:[-10,-55],AR:[-34,-64],CL:[-30,-71],CO:[4,-73],PE:[-10,-76],GB:[54,-2],IE:[53,-8],FR:[46,2],DE:[51,10],NL:[52,5],BE:[50,4],LU:[49.8,6],CH:[47,8],AT:[47,14],IT:[42,13],ES:[40,-4],PT:[39,-8],SE:[62,15],NO:[62,10],FI:[64,26],DK:[56,10],PL:[52,19],CZ:[49.8,15],SK:[48.7,19],HU:[47,20],RO:[46,25],BG:[43,25],GR:[39,22],UA:[49,32],RU:[61,100],TR:[39,35],IL:[31,35],AE:[24,54],SA:[24,45],QA:[25,51],IN:[22,79],PK:[30,70],BD:[24,90],LK:[7,81],CN:[35,105],HK:[22.3,114],TW:[24,121],JP:[36,138],KR:[37,128],SG:[1.3,104],MY:[4,102],TH:[15,101],VN:[16,106],ID:[-2,118],PH:[13,122],AU:[-25,134],NZ:[-42,172],ZA:[-29,24],NG:[10,8],EG:[27,30],KE:[0,38],MA:[32,-6],IS:[65,-18],EE:[59,26],LV:[57,25],LT:[55,24],HR:[45,16],RS:[44,21],SI:[46,15]};
 const gtip=el("div","tip");document.body.appendChild(gtip);
 const moveTip=e=>{gtip.style.left=(e.clientX+12)+"px";gtip.style.top=(e.clientY+14)+"px";};
@@ -233,7 +233,7 @@ function geomap(dns){
   const px=lon=>lon+180, py=lat=>(85-lat)*150/140;
   for(let lon=-150;lon<=150;lon+=30)svg.appendChild(mk("line",{x1:px(lon),y1:0,x2:px(lon),y2:150,class:"grat"}));
   for(let lat=-45;lat<=75;lat+=30)svg.appendChild(mk("line",{x1:0,y1:py(lat),x2:360,y2:py(lat),class:"grat"}));
-  const hx=px(HOME[1]),hy=py(HOME[0]);
+  const hc=CENT[homeCC]||[39,-98];const hx=px(hc[1]),hy=py(hc[0]);
   const max=Math.max(...cs.map(c=>c.count));
   cs.forEach(c=>{
     const ll=CENT[c.domain],x=px(ll[1]),y=py(ll[0]);
@@ -246,7 +246,7 @@ function geomap(dns){
     svg.appendChild(Object.assign(mk("text",{x:x+2.4,y:y+1,class:"clab"}),{textContent:c.domain}));
   });
   svg.appendChild(mk("circle",{cx:hx,cy:hy,r:3,class:"pulse"}));
-  svg.appendChild(mk("circle",{cx:hx,cy:hy,r:2,class:"home"}));
+  const home=mk("circle",{cx:hx,cy:hy,r:2,class:"home"});hoverable(home,"Home \u00b7 "+homeCC);svg.appendChild(home);
   wrap.appendChild(svg);
   return wrap;
 }
@@ -345,7 +345,7 @@ function showName(e){const at=e.target.closest?.(".pane[aria-label]");tip.hidden
 for(const k of ["pointerover","focusin","focusout"])document.addEventListener(k,showName);
 addEventListener("scroll",()=>tip.hidden=true,true);
 
-function render(s){s.findings=s.findings||[];s.devices=s.devices||[];header(s);overview(s);devices(s);traffic(s);threats(s);}
+function render(s){s.findings=s.findings||[];s.devices=s.devices||[];homeCC=(s.home&&CENT[s.home])?s.home:"US";header(s);overview(s);devices(s);traffic(s);threats(s);}
 
 let timer;
 async function tick(){clearTimeout(timer);
