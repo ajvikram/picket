@@ -17,12 +17,14 @@ pub struct State {
     pub findings: Vec<Finding>,
     pub recent: Vec<Event>,
     pub devices: BTreeSet<String>,
+    pub traps: Vec<u16>,
+    pub since: i64,
 }
 
 pub type Shared = Arc<RwLock<State>>;
 
-pub fn new_state() -> Shared {
-    Arc::new(RwLock::new(State::default()))
+pub fn new_state(traps: Vec<u16>, since: i64) -> Shared {
+    Arc::new(RwLock::new(State { traps, since, ..Default::default() }))
 }
 
 /// The one place that turns events into findings. Detectors decide; the LLM, if

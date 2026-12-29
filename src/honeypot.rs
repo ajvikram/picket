@@ -6,21 +6,33 @@ use tokio::sync::mpsc::Sender;
 /// Opens a decoy TCP service on each port. Nothing on the network should ever
 /// connect to these, so any connection is reported as a honeypot hit. This is
 /// the low-false-positive core: a decoy touch is suspicious by construction.
-pub fn spawn(ports: Vec<u16>, tx: Sender<Event>) {
+///
+/// Returns the ports that were actually bound, so the UI only claims a trap is
+/// set when it really is (privileged ports fail to bind without root).
+pub async fn spawn(ports: Vec<u16>, tx: Sender<Event>) -> Vec<u16> {
+    let mut bound = Vec::new();
     for port in ports {
-        let tx = tx.clone();
-        tokio::spawn(async move {
-            if let Err(e) = serve(port, tx).await {
-                eprintln!("picket: decoy on port {port} stopped: {e}");
+        match TcpListener::bind(("0.0.0.0", port)).await {
+            Ok(listener) => {
+                bound.push(port);
+                let tx = tx.clone();
+                tokio::spawn(async move { serve(listener, port, tx).await });
             }
-        });
+            Err(e) => eprintln!("picket: decoy on port {port} not set: {e}"),
+        }
     }
+    bound
 }
 
-async fn serve(port: u16, tx: Sender<Event>) -> anyhow::Result<()> {
-    let listener = TcpListener::bind(("0.0.0.0", port)).await?;
+async fn serve(listener: TcpListener, port: u16, tx: Sender<Event>) {
     loop {
-        let (mut sock, peer) = listener.accept().await?;
+        let (mut sock, peer) = match listener.accept().await {
+            Ok(pair) => pair,
+            Err(e) => {
+                eprintln!("picket: decoy on port {port} stopped: {e}");
+                return;
+            }
+        };
         let tx = tx.clone();
         tokio::spawn(async move {
             let mut first = [0u8; 256];

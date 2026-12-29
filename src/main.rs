@@ -13,9 +13,10 @@ mod web;
 async fn main() -> anyhow::Result<()> {
     let cfg = config::load()?;
     let (tx, rx) = tokio::sync::mpsc::channel(1024);
-    let shared = engine::new_state();
 
-    honeypot::spawn(cfg.honeypot_ports.clone(), tx.clone());
+    let traps = honeypot::spawn(cfg.honeypot_ports.clone(), tx.clone()).await;
+    let shared = engine::new_state(traps, model::now());
+
     if let Some(cidr) = cfg.scan_cidr.clone() {
         scan::spawn(cidr, tx.clone());
     }
