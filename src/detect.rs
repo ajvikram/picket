@@ -150,18 +150,33 @@ fn dns_c2(domain: &str) -> Option<(Level, String, Vec<String>, &'static str)> {
         ));
     }
     let reg = labels.get(labels.len().checked_sub(2)?)?;
-    if reg.len() >= 14 && entropy(reg) >= 3.8 {
+    // A DGA label is a single random token: no hyphen, and starved of vowels.
+    // Human-chosen names break on one of those — hyphenated multi-word brands
+    // (browser-intake-datadoghq) and ordinary words carry the vowels a person's
+    // name has — so the high-entropy test alone over-fires on them.
+    if reg.len() >= 14 && !reg.contains('-') && entropy(reg) >= 3.8 && vowel_ratio(reg) < 0.30 {
         return Some((
             Level::Look,
             format!("Unusual domain: {d}"),
             vec![
-                format!("The name \"{reg}\" looks machine-generated (high-entropy), not a word a person would register."),
+                format!("The name \"{reg}\" looks machine-generated (high-entropy, few vowels), not a word a person would register."),
                 "Malware reaches auto-generated domains like this to find its controller.".into(),
             ],
             "Keep an eye on it. If it keeps appearing, block the domain below.",
         ));
     }
     None
+}
+
+/// Share of vowels in a label. Machine-generated names skimp on vowels; words a
+/// person would register do not.
+fn vowel_ratio(s: &str) -> f64 {
+    let n = s.chars().count();
+    if n == 0 {
+        return 1.0;
+    }
+    let v = s.chars().filter(|c| "aeiou".contains(c.to_ascii_lowercase())).count();
+    v as f64 / n as f64
 }
 
 /// Shannon entropy of a label, in bits per character, to spot machine-made names.
@@ -213,6 +228,10 @@ mod tests {
     fn flags_high_entropy_domains() {
         assert!(matches!(dns_c2("x7k2q9z4w1p8mv3b.com"), Some((Level::Look, _, _, _))));
         assert!(dns_c2("cloudflare.com").is_none());
+        // Real high-entropy-looking names that are not DGAs: hyphenated brand
+        // labels and ordinary multi-word names keep their vowels.
+        assert!(dns_c2("logs.browser-intake-datadoghq.com").is_none());
+        assert!(dns_c2("workplaceservices.fidelity.com").is_none());
         assert!(entropy("aaaa") < entropy("abcd"));
     }
 }
