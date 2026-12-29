@@ -10,11 +10,11 @@ use tokio::sync::mpsc::Sender;
 /// lookup (which device asked for which domain), blocks anything on the
 /// blocklist (returns NXDOMAIN), and relays the rest to an upstream resolver.
 /// This feeds the Traffic view and gives ad/tracker/malware blocking.
-pub fn spawn(bind: String, port: u16, upstream: String, doh: Option<String>, block: Arc<HashSet<String>>, tx: Sender<Event>) {
+pub fn spawn(bind: String, port: u16, upstream: String, doh: Option<String>, geoip: Arc<Option<maxminddb::Reader<Vec<u8>>>>, block: Arc<HashSet<String>>, tx: Sender<Event>) {
     tokio::spawn(async move {
         match upstream.parse::<SocketAddr>() {
             Ok(up) => {
-                if let Err(e) = serve(&bind, port, up, doh, block, tx).await {
+                if let Err(e) = serve(&bind, port, up, doh, geoip, block, tx).await {
                     eprintln!("picket: dns forwarder on {bind}:{port} stopped: {e}");
                 }
             }
@@ -47,7 +47,7 @@ pub fn blocklist(inline: &[String], file: &Option<String>) -> HashSet<String> {
     set
 }
 
-async fn serve(bind: &str, port: u16, upstream: SocketAddr, doh: Option<String>, block: Arc<HashSet<String>>, tx: Sender<Event>) -> anyhow::Result<()> {
+async fn serve(bind: &str, port: u16, upstream: SocketAddr, doh: Option<String>, geoip: Arc<Option<maxminddb::Reader<Vec<u8>>>>, block: Arc<HashSet<String>>, tx: Sender<Event>) -> anyhow::Result<()> {
     let sock = Arc::new(UdpSocket::bind((bind, port)).await?);
     let doh = Arc::new(doh);
     let http = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().unwrap_or_default();
@@ -60,19 +60,86 @@ async fn serve(bind: &str, port: u16, upstream: SocketAddr, doh: Option<String>,
         let block = block.clone();
         let doh = doh.clone();
         let http = http.clone();
+        let geoip = geoip.clone();
         tokio::spawn(async move {
             let domain = qname(&query);
             let blocked = domain.as_deref().map(|d| is_blocked(d, &block)).unwrap_or(false);
-            if let Some(d) = &domain {
-                let detail = if blocked { "blocked" } else { "" };
-                let _ = tx.send(Event::new(EventKind::DnsQuery, peer.ip().to_string(), d.clone(), detail)).await;
-            }
             if blocked {
+                if let Some(d) = &domain {
+                    let _ = tx.send(Event::new(EventKind::DnsQuery, peer.ip().to_string(), d.clone(), "blocked")).await;
+                }
                 let _ = sock.send_to(&nxdomain(&query), peer).await;
-            } else if let Ok(answer) = forward(&query, upstream, &doh, &http).await {
-                let _ = sock.send_to(&answer, peer).await;
+                return;
+            }
+            let answer = forward(&query, upstream, &doh, &http).await;
+            let country = match &answer {
+                Ok(a) => geoip
+                    .as_ref()
+                    .as_ref()
+                    .and_then(|r| first_a(a).and_then(|ip| country_of(r, ip)))
+                    .unwrap_or_default(),
+                Err(_) => String::new(),
+            };
+            if let Some(d) = &domain {
+                let _ = tx.send(Event::new(EventKind::DnsQuery, peer.ip().to_string(), d.clone(), country.as_str())).await;
+            }
+            if let Ok(a) = answer {
+                let _ = sock.send_to(&a, peer).await;
             }
         });
+    }
+}
+
+/// Looks up the two-letter country of an IPv4 address in the GeoLite2 database.
+fn country_of(reader: &maxminddb::Reader<Vec<u8>>, ip: std::net::Ipv4Addr) -> Option<String> {
+    let found: Result<maxminddb::geoip2::Country, _> = reader.lookup(std::net::IpAddr::V4(ip));
+    found.ok().and_then(|c| c.country).and_then(|c| c.iso_code).map(|s| s.to_string())
+}
+
+/// Pulls the first A-record address out of a DNS response, walking the answer
+/// section and following name-compression pointers. None if there is no A record.
+fn first_a(buf: &[u8]) -> Option<std::net::Ipv4Addr> {
+    if buf.len() < 12 {
+        return None;
+    }
+    let qd = u16::from_be_bytes([buf[4], buf[5]]) as usize;
+    let an = u16::from_be_bytes([buf[6], buf[7]]) as usize;
+    let mut p = 12;
+    for _ in 0..qd {
+        p = skip_name(buf, p)?;
+        p = p.checked_add(4)?;
+    }
+    for _ in 0..an {
+        p = skip_name(buf, p)?;
+        if p + 10 > buf.len() {
+            return None;
+        }
+        let typ = u16::from_be_bytes([buf[p], buf[p + 1]]);
+        let rdlen = u16::from_be_bytes([buf[p + 8], buf[p + 9]]) as usize;
+        p += 10;
+        if p + rdlen > buf.len() {
+            return None;
+        }
+        if typ == 1 && rdlen == 4 {
+            return Some(std::net::Ipv4Addr::new(buf[p], buf[p + 1], buf[p + 2], buf[p + 3]));
+        }
+        p += rdlen;
+    }
+    None
+}
+
+/// Advances past a DNS name, which is a run of length-prefixed labels ending in a
+/// zero byte, or a two-byte compression pointer.
+fn skip_name(buf: &[u8], mut p: usize) -> Option<usize> {
+    loop {
+        let len = *buf.get(p)?;
+        if len & 0xC0 == 0xC0 {
+            return Some(p + 2);
+        }
+        if len == 0 {
+            return Some(p + 1);
+        }
+        p += 1 + len as usize;
     }
 }
 
@@ -158,8 +225,20 @@ fn qname(packet: &[u8]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_blocked, qname};
+    use super::{first_a, is_blocked, qname};
     use std::collections::HashSet;
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn reads_the_first_a_record() {
+        let mut p = vec![0, 0, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0]; // header: 1 question, 1 answer
+        p.extend_from_slice(&[1, b'a', 0, 0, 1, 0, 1]); // question: "a" A IN
+        p.extend_from_slice(&[0xC0, 0x0C]); // answer name: pointer to the question
+        p.extend_from_slice(&[0, 1, 0, 1, 0, 0, 0, 0x3C]); // A, IN, ttl
+        p.extend_from_slice(&[0, 4, 1, 2, 3, 4]); // rdlength 4, 1.2.3.4
+        assert_eq!(first_a(&p), Some(Ipv4Addr::new(1, 2, 3, 4)));
+        assert_eq!(first_a(&[0u8; 12]), None);
+    }
 
     #[test]
     fn reads_the_queried_name() {

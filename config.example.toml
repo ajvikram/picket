@@ -56,6 +56,9 @@ honeypot_ports = [23, 80, 2323, 5555]
 # scan_cidrs = ["10.0.0.0/24"]
 # Forward DNS over HTTPS instead of plain UDP, to keep lookups from your ISP.
 # dns_doh = "https://cloudflare-dns.com/dns-query"
+# Label where traffic goes by country. Point this at a MaxMind GeoLite2-Country
+# .mmdb (free account at maxmind.com). Off until set.
+# geoip_db = "/home/you/picket/GeoLite2-Country.mmdb"
 # Don't raise findings for these IPs, e.g. your other picket hosts seeing each
 # other's decoys. Devices still show in the inventory.
 # ignore = ["10.0.0.119"]

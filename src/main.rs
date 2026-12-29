@@ -34,7 +34,19 @@ async fn main() -> anyhow::Result<()> {
         if !block.is_empty() {
             println!("DNS blocking {} domains.", block.len());
         }
-        dnsserver::spawn(cfg.dns_bind.clone(), cfg.dns_port, cfg.dns_upstream.clone(), cfg.dns_doh.clone(), block, tx.clone());
+        let geoip = std::sync::Arc::new(cfg.geoip_db.as_ref().and_then(|p| {
+            match maxminddb::Reader::open_readfile(p) {
+                Ok(r) => {
+                    println!("GeoIP country labels on.");
+                    Some(r)
+                }
+                Err(e) => {
+                    eprintln!("picket: geoip_db {p}: {e}");
+                    None
+                }
+            }
+        }));
+        dnsserver::spawn(cfg.dns_bind.clone(), cfg.dns_port, cfg.dns_upstream.clone(), cfg.dns_doh.clone(), geoip, block, tx.clone());
     }
     if let (Some(hours), Some(n)) = (cfg.digest_hours, cfg.notify.clone()) {
         let shared = shared.clone();

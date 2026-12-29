@@ -31,6 +31,7 @@ pub struct DeviceView {
     pub level: Option<Level>,
     pub last: i64,
     pub new: bool,
+    pub count: u32,
     pub lookups: u64,
     pub top: Vec<DomainCount>,
 }
@@ -40,6 +41,7 @@ pub struct DnsView {
     pub total: u64,
     pub blocked: u64,
     pub top: Vec<DomainCount>,
+    pub countries: Vec<DomainCount>,
     pub recent: Vec<DnsLine>,
 }
 
@@ -89,6 +91,7 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
     let mut recent: VecDeque<DnsLine> = VecDeque::new();
     let mut total: u64 = 0;
     let mut blocked: u64 = 0;
+    let mut countries: HashMap<String, u64> = HashMap::new();
     let mut findings: Vec<Finding> = Vec::new();
 
     while let Some(ev) = rx.recv().await {
@@ -126,6 +129,8 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
                 let was_blocked = ev.detail == "blocked";
                 if was_blocked {
                     blocked += 1;
+                } else if !ev.detail.is_empty() {
+                    *countries.entry(ev.detail.clone()).or_default() += 1;
                 }
                 *counts.entry(ev.dst.clone()).or_default() += 1;
                 *per_dev.entry(ev.src.clone()).or_default().entry(ev.dst.clone()).or_default() += 1;
@@ -157,7 +162,7 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
             added = true;
         }
 
-        publish(&shared, &devices, &counts, &per_dev, &recent, total, blocked, &fresh, &findings).await;
+        publish(&shared, &devices, &counts, &per_dev, &recent, total, blocked, &countries, &fresh, &findings).await;
         if added {
             save(&findings);
         }
@@ -184,7 +189,7 @@ async fn enforce(cfg: &Config, f: &Finding) {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &HashMap<String, u64>, per_dev: &HashMap<String, HashMap<String, u64>>, recent: &VecDeque<DnsLine>, total: u64, blocked: u64, fresh: &HashSet<String>, findings: &[Finding]) {
+async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &HashMap<String, u64>, per_dev: &HashMap<String, HashMap<String, u64>>, recent: &VecDeque<DnsLine>, total: u64, blocked: u64, countries: &HashMap<String, u64>, fresh: &HashSet<String>, findings: &[Finding]) {
     let mut worst: HashMap<&str, Level> = HashMap::new();
     for f in findings {
         let e = worst.entry(f.device.as_str()).or_insert(f.level);
@@ -210,11 +215,13 @@ async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &Hash
                 level: worst.get(ip.as_str()).copied(),
                 last: d.last,
                 new: fresh.contains(ip),
+                count: 1,
                 lookups,
                 top,
             }
         })
         .collect();
+    let device_views = dedup_named(device_views);
 
     let mut top: Vec<DomainCount> = counts
         .iter()
@@ -223,10 +230,45 @@ async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &Hash
     top.sort_by(|a, b| b.count.cmp(&a.count).then(a.domain.cmp(&b.domain)));
     top.truncate(TOP_DOMAINS);
 
+    let mut geo: Vec<DomainCount> = countries
+        .iter()
+        .map(|(c, n)| DomainCount { domain: c.clone(), count: *n })
+        .collect();
+    geo.sort_by(|a, b| b.count.cmp(&a.count).then(a.domain.cmp(&b.domain)));
+    geo.truncate(12);
+
     let mut st = shared.write().await;
     st.findings = findings.to_vec();
     st.devices = device_views;
-    st.dns = DnsView { total, blocked, top, recent: recent.iter().take(40).cloned().collect() };
+    st.dns = DnsView { total, blocked, top, countries: geo, recent: recent.iter().take(40).cloned().collect() };
+}
+
+/// Folds devices that share a reverse-DNS name into one card, so two Wi-Fi
+/// points or a phone on two addresses do not read as duplicates. Unnamed
+/// devices stay separate, since only their address tells them apart.
+fn dedup_named(views: Vec<DeviceView>) -> Vec<DeviceView> {
+    let mut out: Vec<DeviceView> = Vec::new();
+    for v in views {
+        if !v.name.is_empty() {
+            if let Some(e) = out.iter_mut().find(|e| e.name == v.name) {
+                e.count += 1;
+                for p in v.ports {
+                    if !e.ports.contains(&p) {
+                        e.ports.push(p);
+                    }
+                }
+                e.ports.sort_unstable();
+                e.lookups += v.lookups;
+                if v.level > e.level {
+                    e.level = v.level;
+                }
+                e.new = e.new || v.new;
+                continue;
+            }
+        }
+        out.push(v);
+    }
+    out
 }
 
 /// A rough kind, guessed from the reverse-DNS name first and the open ports

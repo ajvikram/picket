@@ -54,6 +54,9 @@ pub struct Config {
     /// "https://cloudflare-dns.com/dns-query". Private from your ISP.
     #[serde(default)]
     pub dns_doh: Option<String>,
+    /// A MaxMind GeoLite2-Country .mmdb, to label where traffic goes by country.
+    #[serde(default)]
+    pub geoip_db: Option<String>,
     /// IPs whose findings to ignore, e.g. your other picket hosts.
     #[serde(default)]
     pub ignore: Vec<String>,
@@ -131,6 +134,7 @@ impl Default for Config {
             dns_bind: default_dns_bind(),
             dns_upstream: default_dns_upstream(),
             dns_doh: None,
+            geoip_db: None,
             ignore: Vec::new(),
             digest_hours: None,
         }

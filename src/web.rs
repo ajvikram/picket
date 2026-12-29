@@ -211,7 +211,7 @@ for(const b of document.querySelectorAll('.tabs button')){
 }
 
 function pane(v){
-  const says=[v.name,v.kind,v.ip,v.ports&&v.ports.length?"ports "+v.ports.join(", "):"",v.level?words[v.level]:""].filter(Boolean).join(" · ");
+  const says=[v.name,v.kind,v.count>1?"x"+v.count:"",v.ip,v.ports&&v.ports.length?"ports "+v.ports.join(", "):"",v.level?words[v.level]:""].filter(Boolean).join(" · ");
   const p=el("div","pane "+(v.level||"")+(v.new?" new":""));p.setAttribute("aria-label",says);p.append(icon(iconOf(v.kind)));return p;
 }
 
@@ -261,8 +261,8 @@ function devices(s){
   const list=el("div","devlist");
   [...s.devices].sort((a,b)=>(rank[b.level]??-1)-(rank[a.level]??-1)||a.ip.localeCompare(b.ip,undefined,{numeric:true})).forEach(v=>{
     const row=el("div","dev");row.append(pane(v));
-    const mid=el("div");mid.append(Object.assign(el("b"),{textContent:v.name||v.kind}));
-    mid.append(el("div","sub",(v.name?v.kind+"  ·  ":"")+v.ip+(v.ports&&v.ports.length?"  ·  ports "+v.ports.join(", "):"")+(v.lookups?"  ·  "+v.lookups+" lookups":"")));
+    const mid=el("div");mid.append(Object.assign(el("b"),{textContent:(v.name||v.kind)+(v.count>1?" x"+v.count:"")}));
+    mid.append(el("div","sub",(v.name?v.kind+"  ·  ":"")+(v.count>1?v.count+" devices":v.ip)+(v.ports&&v.ports.length?"  ·  ports "+v.ports.join(", "):"")+(v.lookups?"  ·  "+v.lookups+" lookups":"")));
     if(v.top&&v.top.length)mid.append(el("div","sub","reaches "+v.top.map(x=>x.domain).slice(0,4).join(", ")));
     row.append(mid);row.append(v.level?el("span","flag "+v.level,words[v.level]):v.new?el("span","flag look","New"):el("span","sub",ago(v.last)));
     list.append(row);
@@ -279,6 +279,7 @@ function traffic(s){
   t.append(el("h3","sec","Most-looked-up domains"));
   const max=Math.max(1,...dns.top.map(x=>x.count));
   dns.top.forEach(x=>{const b=el("div","dombar");const track=el("div","track");const fill=el("div","fill");fill.style.width=(x.count/max*100)+"%";fill.append(el("div","dom",x.domain));track.append(fill);b.append(track,el("div","c",String(x.count)));t.append(b);});
+  if(dns.countries&&dns.countries.length){t.append(el("h3","sec","Where traffic goes"));const cmax=Math.max(1,...dns.countries.map(x=>x.count));dns.countries.forEach(x=>{const flag=x.domain.length===2?x.domain.toUpperCase().replace(/./g,c=>String.fromCodePoint(0x1F1E6+c.charCodeAt(0)-65)):"";const b=el("div","dombar");const track=el("div","track");const fill=el("div","fill");fill.style.width=(x.count/cmax*100)+"%";fill.append(el("div","dom",flag+" "+x.domain));track.append(fill);b.append(track,el("div","c",String(x.count)));t.append(b);});}
   t.append(el("h3","sec","Recent lookups"));
   const feed=el("div","feed");(dns.recent||[]).forEach(l=>{const row=el("div",l.blocked?"blocked":"");row.append(el("span","ip",l.client),el("span","d",l.domain),l.blocked?el("span","blk","blocked"):el("span",null,ago(l.ts)));feed.append(row);});
   t.append(feed);
