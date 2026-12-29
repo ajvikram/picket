@@ -5,7 +5,8 @@ use std::time::Duration;
 
 const SYSTEM: &str = "You help a non-expert understand one home-network security finding. \
 In two short sentences, say plainly what happened and what to do. \
-Explain only the evidence given. Invent nothing, add no device or fact that is not listed.";
+Explain only the evidence given. Invent nothing, add no device or fact that is not listed. \
+Answer directly with no preamble. /no_think";
 
 /// Asks the configured OpenAI-compatible endpoint to explain a finding in plain
 /// words. The model only narrates evidence that a detector already produced; it
@@ -22,27 +23,46 @@ pub async fn explain(llm: &Llm, finding: &Finding) -> anyhow::Result<String> {
     let body = ChatRequest {
         model: &llm.model,
         temperature: 0.2,
-        max_tokens: 200,
+        max_tokens: 500,
         messages: vec![
             Message { role: "system", content: SYSTEM.to_string() },
             Message { role: "user", content: user },
         ],
     };
 
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(30)).build()?;
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(60)).build()?;
     let mut req = client.post(format!("{}/chat/completions", llm.base_url.trim_end_matches('/')));
     if !llm.api_key.is_empty() {
         req = req.bearer_auth(&llm.api_key);
     }
 
     let reply: ChatReply = req.json(&body).send().await?.error_for_status()?.json().await?;
-    reply
+    let raw = reply
         .choices
         .into_iter()
         .next()
-        .map(|c| c.message.content.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("model returned no text"))
+        .ok_or_else(|| anyhow::anyhow!("model returned no choices"))?
+        .message
+        .content;
+    let answer = strip_reasoning(&raw);
+    if answer.is_empty() {
+        anyhow::bail!("model returned no answer (only reasoning)");
+    }
+    Ok(answer)
+}
+
+/// Reasoning models (e.g. Qwen3, DeepSeek-R1) wrap hidden thinking in <think>
+/// tags. Keep only the text after it; if the budget was all thinking, there is
+/// no answer to keep.
+fn strip_reasoning(s: &str) -> String {
+    const CLOSE: &str = "</think>";
+    if let Some(idx) = s.rfind(CLOSE) {
+        s[idx + CLOSE.len()..].trim().to_string()
+    } else if s.contains("<think>") {
+        String::new()
+    } else {
+        s.trim().to_string()
+    }
 }
 
 #[derive(Serialize)]
@@ -72,4 +92,16 @@ struct Choice {
 #[derive(Deserialize)]
 struct ReplyMessage {
     content: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_reasoning;
+
+    #[test]
+    fn keeps_only_the_answer() {
+        assert_eq!(strip_reasoning("<think>weighing it</think>\nUnplug it now."), "Unplug it now.");
+        assert_eq!(strip_reasoning("A plain answer."), "A plain answer.");
+        assert_eq!(strip_reasoning("<think>budget ran out mid-thought"), "");
+    }
 }
