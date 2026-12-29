@@ -141,6 +141,19 @@ section[hidden]{display:none}
 h3.sec{margin:1.3rem 0 .6rem;font-size:1.05rem}
 .note{color:var(--soft);font-size:.85rem;margin-top:26px;border-top:1px solid #ffffff20;padding-top:14px}
 body[data-state=look]{--accent:var(--look)}body[data-state=fix]{--accent:var(--fix)}body[data-state=act]{--accent:var(--act)}
+.geowrap{margin:.3rem 0 1.1rem;background:#1a1733;border:1px solid #ffffff14;border-radius:14px;padding:10px}
+.geomap{width:100%;height:auto;display:block}
+.geomap .grat{stroke:#ffffff12;stroke-width:.3}
+.geomap .arc{fill:none;stroke:var(--accent);opacity:.55;stroke-linecap:round;stroke-dasharray:4 4;animation:flow 1.1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-8}}
+.geomap .dot{fill:var(--accent);stroke:#1a1733;stroke-width:.4;cursor:pointer}
+.geomap .dot:hover{fill:#fff}
+.geomap .clab{fill:#fff;font-size:3px;opacity:.75}
+.geomap .home{fill:#ffd36b;stroke:#1a1733;stroke-width:.5}
+.geomap .pulse{fill:none;stroke:#ffd36b;opacity:.6;animation:pul 2.2s ease-out infinite}
+@keyframes pul{from{r:2;opacity:.6}to{r:10;opacity:0}}
+.tip{position:fixed;z-index:50;background:#0d0b1a;color:#fff;border:1px solid #ffffff22;border-radius:8px;padding:5px 9px;font-size:.82rem;pointer-events:none;opacity:0;transition:opacity .1s;white-space:nowrap}
+.tip.on{opacity:1}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <g id="i-tv" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="1.5"/><path d="M8 20.5h8"/></g>
@@ -203,6 +216,40 @@ const iconOf=k=>floorOf(k)[1][k]||"unknown";
 let tab="overview";
 const el=(t,c,txt)=>{const n=document.createElement(t);if(c)n.className=c;if(txt!=null)n.textContent=txt;return n;};
 const ago=ts=>{if(!ts)return"";const s=Math.max(0,Math.floor(Date.now()/1000)-ts);if(s<60)return"just now";if(s<3600)return Math.floor(s/60)+"m ago";if(s<86400)return Math.floor(s/3600)+"h ago";return Math.floor(s/86400)+"d ago";};
+const HOME=[39,-98];
+const CENT={US:[39,-98],CA:[56,-106],MX:[23,-102],BR:[-10,-55],AR:[-34,-64],CL:[-30,-71],CO:[4,-73],PE:[-10,-76],GB:[54,-2],IE:[53,-8],FR:[46,2],DE:[51,10],NL:[52,5],BE:[50,4],LU:[49.8,6],CH:[47,8],AT:[47,14],IT:[42,13],ES:[40,-4],PT:[39,-8],SE:[62,15],NO:[62,10],FI:[64,26],DK:[56,10],PL:[52,19],CZ:[49.8,15],SK:[48.7,19],HU:[47,20],RO:[46,25],BG:[43,25],GR:[39,22],UA:[49,32],RU:[61,100],TR:[39,35],IL:[31,35],AE:[24,54],SA:[24,45],QA:[25,51],IN:[22,79],PK:[30,70],BD:[24,90],LK:[7,81],CN:[35,105],HK:[22.3,114],TW:[24,121],JP:[36,138],KR:[37,128],SG:[1.3,104],MY:[4,102],TH:[15,101],VN:[16,106],ID:[-2,118],PH:[13,122],AU:[-25,134],NZ:[-42,172],ZA:[-29,24],NG:[10,8],EG:[27,30],KE:[0,38],MA:[32,-6],IS:[65,-18],EE:[59,26],LV:[57,25],LT:[55,24],HR:[45,16],RS:[44,21],SI:[46,15]};
+const gtip=el("div","tip");document.body.appendChild(gtip);
+const moveTip=e=>{gtip.style.left=(e.clientX+12)+"px";gtip.style.top=(e.clientY+14)+"px";};
+const showTip=(e,txt)=>{gtip.textContent=txt;gtip.classList.add("on");moveTip(e);};
+const hideTip=()=>gtip.classList.remove("on");
+const hoverable=(node,txt)=>{node.addEventListener("mouseenter",e=>showTip(e,txt));node.addEventListener("mousemove",moveTip);node.addEventListener("mouseleave",hideTip);};
+function geomap(dns){
+  const cs=(dns.countries||[]).filter(c=>CENT[c.domain]);
+  if(!cs.length)return null;
+  const NS="http://www.w3.org/2000/svg";
+  const mk=(n,a)=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);return e;};
+  const wrap=el("div","geowrap");
+  const svg=mk("svg",{viewBox:"0 0 360 150",class:"geomap"});
+  const px=lon=>lon+180, py=lat=>(85-lat)*150/140;
+  for(let lon=-150;lon<=150;lon+=30)svg.appendChild(mk("line",{x1:px(lon),y1:0,x2:px(lon),y2:150,class:"grat"}));
+  for(let lat=-45;lat<=75;lat+=30)svg.appendChild(mk("line",{x1:0,y1:py(lat),x2:360,y2:py(lat),class:"grat"}));
+  const hx=px(HOME[1]),hy=py(HOME[0]);
+  const max=Math.max(...cs.map(c=>c.count));
+  cs.forEach(c=>{
+    const ll=CENT[c.domain],x=px(ll[1]),y=py(ll[0]);
+    const d=Math.hypot(x-hx,y-hy),mx=(hx+x)/2,my=(hy+y)/2-d*0.28;
+    const arc=mk("path",{d:`M${hx} ${hy} Q${mx} ${my} ${x} ${y}`,class:"arc"});
+    arc.style.strokeWidth=(0.6+c.count/max*1.6);svg.appendChild(arc);
+    const dot=mk("circle",{cx:x,cy:y,r:1.3+c.count/max*2.8,class:"dot"});
+    hoverable(dot,c.domain+" \u00b7 "+c.count+" lookup"+(c.count>1?"s":""));
+    svg.appendChild(dot);
+    svg.appendChild(Object.assign(mk("text",{x:x+2.4,y:y+1,class:"clab"}),{textContent:c.domain}));
+  });
+  svg.appendChild(mk("circle",{cx:hx,cy:hy,r:3,class:"pulse"}));
+  svg.appendChild(mk("circle",{cx:hx,cy:hy,r:2,class:"home"}));
+  wrap.appendChild(svg);
+  return wrap;
+}
 function icon(name){const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg"),use=document.createElementNS(ns,"use");svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");use.setAttribute("href","#i-"+name);svg.append(use);return svg;}
 
 for(const b of document.querySelectorAll('.tabs button')){
@@ -276,10 +323,11 @@ function traffic(s){
   if(!dns.total){const e=el("div","empty");e.append(Object.assign(el("b"),{textContent:"No DNS yet. "}),document.createTextNode("Turn on picket's DNS (dns_serve) and point your devices' DNS at this box to see where they reach out."));t.append(e);return;}
   const head=el("div","tiles");const tile=(cls,n,label)=>{const d=el("div","tile "+cls);d.append(Object.assign(el("b"),{textContent:n}),el("span",null,label));return d;};
   head.append(tile("",dns.total,"lookups"),tile(dns.blocked?"act":"",dns.blocked||0,"blocked"));t.append(head);
+  {const gm=geomap(dns);if(gm){t.append(el("h3","sec","Where traffic goes"));t.append(gm);}}
   t.append(el("h3","sec","Most-looked-up domains"));
   const max=Math.max(1,...dns.top.map(x=>x.count));
   dns.top.forEach(x=>{const b=el("div","dombar");const track=el("div","track");const fill=el("div","fill");fill.style.width=(x.count/max*100)+"%";fill.append(el("div","dom",x.domain));track.append(fill);b.append(track,el("div","c",String(x.count)));t.append(b);});
-  if(dns.countries&&dns.countries.length){t.append(el("h3","sec","Where traffic goes"));const cmax=Math.max(1,...dns.countries.map(x=>x.count));dns.countries.forEach(x=>{const flag=x.domain.length===2?x.domain.toUpperCase().replace(/./g,c=>String.fromCodePoint(0x1F1E6+c.charCodeAt(0)-65)):"";const b=el("div","dombar");const track=el("div","track");const fill=el("div","fill");fill.style.width=(x.count/cmax*100)+"%";fill.append(el("div","dom",flag+" "+x.domain));track.append(fill);b.append(track,el("div","c",String(x.count)));t.append(b);});}
+  if(dns.countries&&dns.countries.length){t.append(el("h3","sec","Top countries"));const cmax=Math.max(1,...dns.countries.map(x=>x.count));dns.countries.forEach(x=>{const flag=x.domain.length===2?x.domain.toUpperCase().replace(/./g,c=>String.fromCodePoint(0x1F1E6+c.charCodeAt(0)-65)):"";const b=el("div","dombar");const track=el("div","track");const fill=el("div","fill");fill.style.width=(x.count/cmax*100)+"%";fill.append(el("div","dom",flag+" "+x.domain));track.append(fill);b.append(track,el("div","c",String(x.count)));t.append(b);});}
   t.append(el("h3","sec","Recent lookups"));
   const feed=el("div","feed");(dns.recent||[]).forEach(l=>{const row=el("div",l.blocked?"blocked":"");row.append(el("span","ip",l.client),el("span","d",l.domain),l.blocked?el("span","blk","blocked"):el("span",null,ago(l.ts)));feed.append(row);});
   t.append(feed);
@@ -289,7 +337,6 @@ function threats(s){
   const t=document.getElementById("threats");t.textContent="";
   if(!s.findings.length){const e=el("div","empty");e.append(Object.assign(el("b"),{textContent:"No threats. "}),document.createTextNode("Nothing has touched a decoy or opened a risky door."));t.append(e);return;}
   [...s.findings].sort((a,b)=>(b.ts||0)-(a.ts||0)).forEach(f=>{const c=el("div","card "+f.level);c.append(el("div","lvl",words[f.level]),el("h3",null,f.title));if(f.explain)c.append(el("div","ex",f.explain));const ev=el("div","ev");(f.evidence||[]).forEach(e=>ev.append(el("div",null,"• "+e)));c.append(ev);
-    if(/^\d{1,3}(\.\d{1,3}){3}$/.test(f.device||"")){const b=el("button","blockbtn","Block "+f.device);b.onclick=async()=>{b.disabled=true;b.textContent="blocking…";try{const r=await fetch("/block?ip="+encodeURIComponent(f.device),{method:"POST",headers:{"X-Picket-Key":key}});b.textContent=r.ok?"blocked":(r.status===501?"no blocker set up":"failed");}catch(e){b.textContent="failed";}};c.append(b);}
     t.append(c);});
 }
 
