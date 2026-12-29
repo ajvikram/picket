@@ -109,6 +109,7 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
     let threats: Vec<String> = cfg.dns_block.iter().map(|d| d.trim().to_lowercase()).filter(|d| !d.is_empty()).collect();
     let mut threat_seen: HashSet<String> = HashSet::new();
     let mut findings: Vec<Finding> = Vec::new();
+    let mut fseen: HashSet<String> = HashSet::new();
 
     while let Some(ev) = rx.recv().await {
         let mut new_finding: Option<Finding> = None;
@@ -185,22 +186,26 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
         let mut added = false;
         if !local.contains(&ev.src) {
             if let Some(mut f) = detector.on(&ev) {
-                if let Some(llm) = &cfg.llm {
-                    match llm::explain(llm, &f).await {
-                        Ok(t) => f.explain = Some(t),
-                        Err(e) => eprintln!("picket: could not explain finding: {e}"),
+                if fseen.insert(format!("{}|{}", f.title, f.device)) {
+                    if let Some(llm) = &cfg.llm {
+                        match llm::explain(llm, &f).await {
+                            Ok(t) => f.explain = Some(t),
+                            Err(e) => eprintln!("picket: could not explain finding: {e}"),
+                        }
                     }
+                    enforce(&cfg, &f).await;
+                    findings.push(f);
+                    added = true;
                 }
-                enforce(&cfg, &f).await;
-                findings.push(f);
-                added = true;
             }
         }
 
         if let Some(f) = new_finding {
-            enforce(&cfg, &f).await;
-            findings.push(f);
-            added = true;
+            if fseen.insert(format!("{}|{}", f.title, f.device)) {
+                enforce(&cfg, &f).await;
+                findings.push(f);
+                added = true;
+            }
         }
 
         publish(&shared, &devices, &counts, &per_dev, &recent, total, blocked, &countries, &country_domains, &fresh, &findings).await;
