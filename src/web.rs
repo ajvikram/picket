@@ -331,6 +331,8 @@ const rank={look:0,fix:1,act:2};
 let lastState={findings:[],devices:[]};
 let blockState={active:false,set:new Set()};
 let openCC=new Set();
+let curTab="overview";
+const sig={};
 async function loadBlocks(){
   try{const r=await (await fetch("/blocks",{headers:{"X-Picket-Key":key}})).json();
     blockState={active:!!r.active,set:new Set((r.domains||[]).map(d=>d.toLowerCase()))};}
@@ -347,7 +349,7 @@ function blockCtl(domain){
   b.addEventListener("click",async()=>{
     b.disabled=true;
     try{await fetch("/blockdomain?on="+(on?0:1)+"&domain="+encodeURIComponent(d),{method:"POST",headers:{"X-Picket-Key":key}});
-      await loadBlocks();render(lastState);}
+      await loadBlocks();paint(lastState,true);}
     catch(e){b.disabled=false;}
   });
   return b;
@@ -407,8 +409,9 @@ function geomap(dns){
 function icon(name){const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg"),use=document.createElementNS(ns,"use");svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");use.setAttribute("href","#i-"+name);svg.append(use);return svg;}
 
 for(const b of document.querySelectorAll('.tabs button')){
-  b.onclick=()=>{tab=b.dataset.tab;for(const x of document.querySelectorAll('.tabs button'))x.setAttribute('aria-selected',String(x===b));
-    for(const id of ['overview','devices','traffic','threats','history'])document.getElementById(id).hidden=(id!==tab);};
+  b.onclick=()=>{curTab=b.dataset.tab;for(const x of document.querySelectorAll('.tabs button'))x.setAttribute('aria-selected',String(x===b));
+    for(const id of ['overview','devices','traffic','threats','history'])document.getElementById(id).hidden=(id!==curTab);
+    paint(lastState,true);};
 }
 
 const CC_NAME={US:"United States",GB:"United Kingdom",IE:"Ireland",DE:"Germany",FR:"France",NL:"Netherlands",SE:"Sweden",NO:"Norway",FI:"Finland",DK:"Denmark",ES:"Spain",IT:"Italy",PT:"Portugal",CH:"Switzerland",AT:"Austria",BE:"Belgium",PL:"Poland",CZ:"Czechia",RO:"Romania",GR:"Greece",RU:"Russia",UA:"Ukraine",TR:"Turkey",IL:"Israel",AE:"United Arab Emirates",SA:"Saudi Arabia",IN:"India",PK:"Pakistan",BD:"Bangladesh",CN:"China",HK:"Hong Kong",TW:"Taiwan",JP:"Japan",KR:"South Korea",SG:"Singapore",MY:"Malaysia",TH:"Thailand",VN:"Vietnam",ID:"Indonesia",PH:"Philippines",AU:"Australia",NZ:"New Zealand",CA:"Canada",MX:"Mexico",BR:"Brazil",AR:"Argentina",CL:"Chile",CO:"Colombia",PE:"Peru",ZA:"South Africa",NG:"Nigeria",EG:"Egypt",KE:"Kenya"};
@@ -552,7 +555,28 @@ function showName(e){const at=e.target.closest?.(".pane[aria-label]");tip.hidden
 for(const k of ["pointerover","focusin","focusout"])document.addEventListener(k,showName);
 addEventListener("scroll",()=>tip.hidden=true,true);
 
-function render(s){s.findings=s.findings||[];s.devices=s.devices||[];lastState=s;homeCC=(s.home&&CENT[s.home])?s.home:"US";header(s);overview(s);devices(s);traffic(s);threats(s);}
+// Signature of the data a given tab draws from, so a tab is rebuilt only when
+// its own inputs change — not on every 3s poll, and never while it is hidden.
+function blockSig(){return blockState.active+":"+[...blockState.set].sort().join(",");}
+function secSig(tab,s){
+  const dns=s.dns||{};
+  switch(tab){
+    case"overview":return s.devices.length+"|"+JSON.stringify(s.findings.map(f=>[f.level,f.title,f.device]))+"|"+(dns.total||0)+"/"+(dns.blocked||0)+"|"+(s.traps||[]).join(",")+"|"+(s.since||0);
+    case"devices":return JSON.stringify(s.devices)+"|"+JSON.stringify(s.findings.map(f=>[f.device,f.level]));
+    case"traffic":return JSON.stringify(dns)+"|"+s.home+"|"+blockSig();
+    case"threats":return JSON.stringify(s.findings)+"|"+blockSig();
+    default:return"";
+  }
+}
+// Repaints the header (cheap, always) and ONLY the active tab, and only when its
+// signature changed. force=true (tab switch, block toggle) repaints regardless.
+function paint(s,force){
+  const hsig=(s.findings.map(f=>f.level).join(",")||"-")+"|"+s.devices.length+"|"+((s.dns&&s.dns.total)||0)+"|"+s.findings.length;
+  if(force||sig.h!==hsig){header(s);sig.h=hsig;}
+  const fn={overview,devices,traffic,threats}[curTab];
+  if(fn){const ts=secSig(curTab,s);if(force||sig[curTab]!==ts){fn(s);sig[curTab]=ts;}}
+}
+function render(s){s.findings=s.findings||[];s.devices=s.devices||[];lastState=s;homeCC=(s.home&&CENT[s.home])?s.home:"US";paint(s,false);}
 
 let timer;
 async function tick(){clearTimeout(timer);
