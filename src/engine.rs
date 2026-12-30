@@ -28,6 +28,8 @@ pub struct State {
     pub contained: Vec<crate::contain::ContainedView>,
     /// Whether containment can act here (on, Linux, interface found).
     pub contain_on: bool,
+    /// The most recent red-team exercise, if one has been run.
+    pub exercise: Option<crate::redteam::Exercise>,
     pub devices: Vec<DeviceView>,
     pub dns: DnsView,
     pub traps: Vec<u16>,

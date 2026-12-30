@@ -4,6 +4,7 @@ use crate::engine::Shared;
 use crate::model::{Autonomy, Finding, Level};
 use crate::reconcile::{self, SharedBoard};
 use crate::contain::{self, SharedContain};
+use crate::redteam::{self, SharedExercise};
 use axum::extract::{Query, State as AxState};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
@@ -19,6 +20,7 @@ struct Ctx {
     blocks: Option<UserBlock>,
     board: SharedBoard,
     contain: SharedContain,
+    exercise: SharedExercise,
 }
 
 /// Serves the homeowner dashboard and a JSON view of the current state. The data
@@ -26,7 +28,7 @@ struct Ctx {
 /// network; the page carries the key as ?k=KEY. `blocks` is the hand-picked
 /// block set, present only when the DNS forwarder is running.
 #[allow(clippy::too_many_arguments)]
-pub async fn serve(bind: &str, shared: Shared, key: String, action: Option<Action>, blocks: Option<UserBlock>, board: SharedBoard, contain: SharedContain) -> anyhow::Result<()> {
+pub async fn serve(bind: &str, shared: Shared, key: String, action: Option<Action>, blocks: Option<UserBlock>, board: SharedBoard, contain: SharedContain, exercise: SharedExercise) -> anyhow::Result<()> {
     let app = Router::new()
         .route("/", get(index))
         .route("/state", get(state))
@@ -41,7 +43,8 @@ pub async fn serve(bind: &str, shared: Shared, key: String, action: Option<Actio
         .route("/resolve", post(resolve))
         .route("/contain", post(contain_device))
         .route("/release", post(release_device))
-        .with_state(Ctx { shared, key, action, blocks, board, contain });
+        .route("/drill", post(drill))
+        .with_state(Ctx { shared, key, action, blocks, board, contain, exercise });
     let listener = tokio::net::TcpListener::bind(bind).await?;
     axum::serve(listener, app).await?;
     Ok(())
@@ -276,6 +279,22 @@ async fn release_device(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(r)
     (StatusCode::OK, "released").into_response()
 }
 
+/// Runs the red-team exercise and stores the result. Pure and offline — it
+/// replays attack patterns through the detector; no packet is sent.
+async fn drill(AxState(ctx): AxState<Ctx>, headers: HeaderMap) -> Response {
+    if !authed(&ctx, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let ex = tokio::task::spawn_blocking(redteam::run).await;
+    match ex {
+        Ok(ex) => {
+            *ctx.exercise.write().await = Some(ex);
+            (StatusCode::OK, "ran").into_response()
+        }
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "drill failed").into_response(),
+    }
+}
+
 async fn index() -> Html<&'static str> {
     Html(PAGE)
 }
@@ -301,6 +320,7 @@ async fn state(AxState(ctx): AxState<Ctx>, headers: HeaderMap) -> Response {
         st.contained = c.view();
         st.contain_on = c.available();
     }
+    st.exercise = ctx.exercise.read().await.clone();
     Json(st).into_response()
 }
 
@@ -469,6 +489,26 @@ section:not([hidden]){animation:fadein .22s ease both}
 .dev:hover{background:color-mix(in srgb,var(--panel) 55%,transparent)}
 .ask{transition:opacity .2s}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
+/* --- red-team drill --- */
+@property --pct{syntax:"<number>";inherits:false;initial-value:0}
+.drillhead{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-top:8px}
+.drillhead h2{margin:0;font-size:1.05rem}
+.runbtn{background:#5b8cff;color:#fff;border:0;border-radius:.6rem;padding:.5rem 1.1rem;font:inherit;font-weight:700;cursor:pointer;min-height:38px;transition:transform .08s,filter .15s}
+.runbtn:hover{filter:brightness(1.08)}.runbtn:active{transform:scale(.96)}.runbtn:disabled{opacity:.6;cursor:default}
+.gauge{display:flex;align-items:center;gap:1.1rem;margin:14px 0;padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.ring{position:relative;width:88px;height:88px;border-radius:50%;background:conic-gradient(#5b8cff calc(var(--pct)*1%),var(--raise) 0);display:grid;place-items:center;flex:none;transition:--pct .9s ease}
+.ring::after{content:"";position:absolute;inset:9px;border-radius:50%;background:var(--panel)}
+.ring span{position:relative;z-index:1;font-weight:700;font-size:1.15rem;font-variant-numeric:tabular-nums}
+.gmeta b{font-size:1.1rem}.gmeta .sub{color:var(--soft)}
+.plays{display:flex;flex-direction:column;gap:8px;margin-top:4px}
+.play{display:flex;gap:.7rem;align-items:flex-start;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--ok);border-radius:10px;padding:11px 14px;animation:cardin .26s ease both}
+.play.miss{border-left-color:var(--act)}
+.pdot{width:.6rem;height:.6rem;border-radius:50%;background:var(--ok);margin-top:.35rem;flex:none;box-shadow:0 0 8px var(--ok)}
+.play.miss .pdot{background:var(--act);box-shadow:0 0 8px var(--act)}
+.play .mitre{margin-left:.5rem;font-size:.68rem;color:var(--soft);border:1px solid var(--line);border-radius:.3rem;padding:.05rem .35rem;vertical-align:middle;font-variant-numeric:tabular-nums}
+.play .outcome{font-size:.82rem;color:var(--soft);margin-top:.3rem}
+.ptag{margin-left:auto;font-size:.66rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ok);align-self:center}
+.play.miss .ptag{color:#ff8a9a}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <g id="i-tv" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="1.5"/><path d="M8 20.5h8"/></g>
@@ -495,6 +535,7 @@ section:not([hidden]){animation:fadein .22s ease both}
       <button role="tab" data-tab="devices">Devices<span class="n" id="n-dev"></span></button>
       <button role="tab" data-tab="traffic">Traffic<span class="n" id="n-dns"></span></button>
       <button role="tab" data-tab="threats">Threats<span class="n" id="n-thr"></span></button>
+      <button role="tab" data-tab="drill">Drill</button>
       <button role="tab" data-tab="history">History</button>
     </div>
     <div class="key">
@@ -514,6 +555,7 @@ section:not([hidden]){animation:fadein .22s ease both}
   <section id="devices" hidden></section>
   <section id="traffic" hidden></section>
   <section id="threats" hidden></section>
+  <section id="drill" hidden></section>
   <section id="history" hidden></section>
   <div class="note">One view of your home network: the devices on it, where they reach out, and anyone touching a decoy. Picket changes nothing and reads no passwords.</div>
 </div>
@@ -608,7 +650,7 @@ function icon(name){const ns="http://www.w3.org/2000/svg",svg=document.createEle
 
 for(const b of document.querySelectorAll('.tabs button')){
   b.onclick=()=>{curTab=b.dataset.tab;for(const x of document.querySelectorAll('.tabs button'))x.setAttribute('aria-selected',String(x===b));
-    for(const id of ['overview','devices','traffic','threats','history'])document.getElementById(id).hidden=(id!==curTab);
+    for(const id of ['overview','devices','traffic','threats','drill','history'])document.getElementById(id).hidden=(id!==curTab);
     paint(lastState,true);};
 }
 
@@ -813,6 +855,34 @@ function threats(s){
 }
 function watchNote(){const w=el("div","note");w.append(Object.assign(el("b"),{textContent:"Picket watches for: "}),document.createTextNode("decoy touches, port scans, risky ports, camera flaws, watched and auto-generated (C2) domains, DNS tunneling, and ARP spoofing."));return w;}
 
+function drill(s){
+  const d=document.getElementById("drill");d.textContent="";
+  const head=el("div","drillhead");head.append(el("h2",null,"Red-team drill"));
+  const btn=el("button","runbtn");btn.type="button";btn.textContent="Run drill";
+  btn.addEventListener("click",async()=>{btn.disabled=true;btn.textContent="Running…";await post("/drill");await tick();});
+  head.append(btn);d.append(head);
+  d.append(el("div","sub","Replays attacker techniques through the detector and scores what the defender catches, mapped to MITRE ATT&CK. Sends no traffic."));
+  const ex=s.exercise;
+  if(!ex){const e=el("div","empty");e.append(Object.assign(el("b"),{textContent:"No drill run yet. "}),document.createTextNode("Run one to measure your coverage."));d.append(e);return;}
+  const pct=ex.total?Math.round(ex.caught*100/ex.total):0;
+  const gauge=el("div","gauge");
+  const ring=el("div","ring");ring.append(el("span",null,pct+"%"));
+  requestAnimationFrame(()=>ring.style.setProperty("--pct",pct));
+  const meta=el("div","gmeta");
+  meta.append(Object.assign(el("b"),{textContent:ex.caught+" of "+ex.total+" techniques caught"}),el("div","sub",(ex.total-ex.caught)+" slipped past — a real gap to close"),el("div","sub","last run "+ago(ex.ran)));
+  gauge.append(ring,meta);d.append(gauge);
+  const list=el("div","plays");
+  ex.results.forEach(r=>{
+    const row=el("div","play "+(r.caught?"hit":"miss"));
+    const main=el("div");main.append(el("b",null,r.name),el("span","mitre",r.mitre));
+    main.append(el("div","sub",r.desc));
+    main.append(el("div","outcome",(r.caught?"Caught — ":"Missed — ")+r.outcome));
+    row.append(el("span","pdot"),main,el("span","ptag",r.caught?"caught":"missed"));
+    list.append(row);
+  });
+  d.append(list);
+  d.append(el("div","note","Offline and safe: the attacker address is 203.0.113.9 (reserved for documentation) and no packet is sent."));
+}
 const tip=document.getElementById("tip");
 function showName(e){const at=e.target.closest?.(".pane[aria-label]");tip.hidden=!at||e.type==="focusout";if(tip.hidden)return;const box=at.getBoundingClientRect();tip.textContent=at.getAttribute("aria-label");tip.style.left=Math.min(innerWidth-130,Math.max(130,box.left+box.width/2))+"px";tip.style.top=box.top-8+"px";}
 for(const k of ["pointerover","focusin","focusout"])document.addEventListener(k,showName);
@@ -828,6 +898,7 @@ function secSig(tab,s){
     case"devices":return JSON.stringify(s.devices)+"|"+JSON.stringify(s.findings.map(f=>[f.device,f.level]))+"|"+JSON.stringify(s.contained)+"|"+s.contain_on;
     case"traffic":return JSON.stringify(dns)+"|"+s.home+"|"+blockSig();
     case"threats":return JSON.stringify(s.incidents)+"|"+JSON.stringify(s.pending)+"|"+(s.autonomy||"")+"|"+blockSig();
+    case"drill":return JSON.stringify(s.exercise);
     default:return"";
   }
 }
@@ -836,7 +907,7 @@ function secSig(tab,s){
 function paint(s,force){
   const hsig=(s.findings.map(f=>f.level).join(",")||"-")+"|"+s.devices.length+"|"+((s.dns&&s.dns.total)||0)+"|"+s.findings.length+"|"+((s.pending||[]).length)+"|"+(s.autonomy||"");
   if(force||sig.h!==hsig){header(s);sig.h=hsig;}
-  const fn={overview,devices,traffic,threats}[curTab];
+  const fn={overview,devices,traffic,threats,drill}[curTab];
   if(fn){const ts=secSig(curTab,s);if(force||sig[curTab]!==ts){fn(s);sig[curTab]=ts;}}
 }
 function render(s){s.findings=s.findings||[];s.devices=s.devices||[];lastState=s;homeCC=(s.home&&CENT[s.home])?s.home:"US";paint(s,false);}

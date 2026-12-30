@@ -12,6 +12,7 @@ mod llm;
 mod model;
 mod notify;
 mod reconcile;
+mod redteam;
 mod scan;
 mod web;
 
@@ -96,6 +97,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let board = reconcile::new_board(cfg.policy.autonomy);
     let contain = contain::init(cfg.contain.clone(), cfg.ignore.clone());
+    let exercise = redteam::shared();
     contain::boot_recover(&contain).await;
     tokio::spawn(contain::run(contain.clone()));
     let engine = tokio::spawn(engine::run(rx, shared.clone(), cfg.clone(), board.clone(), web_block.clone()));
@@ -107,7 +109,7 @@ async fn main() -> anyhow::Result<()> {
 
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
-        r = web::serve(&cfg.bind, shared.clone(), key, cfg.action.clone(), web_block, board.clone(), contain.clone()) => r?,
+        r = web::serve(&cfg.bind, shared.clone(), key, cfg.action.clone(), web_block, board.clone(), contain.clone(), exercise.clone()) => r?,
         _ = tokio::signal::ctrl_c() => println!("\npicket stopping."),
         _ = term.recv() => println!("\npicket stopping (terminated)."),
     }
