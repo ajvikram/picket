@@ -31,6 +31,8 @@ pub struct State {
     pub contain_on: bool,
     /// The most recent red-team exercise, if one has been run.
     pub exercise: Option<crate::redteam::Exercise>,
+    /// Destination countries currently blocked.
+    pub country_blocks: Vec<String>,
     pub devices: Vec<DeviceView>,
     pub dns: DnsView,
     pub traps: Vec<u16>,

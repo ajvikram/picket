@@ -21,6 +21,7 @@ struct Ctx {
     board: SharedBoard,
     contain: SharedContain,
     exercise: SharedExercise,
+    country_block: Option<UserBlock>,
 }
 
 /// Serves the homeowner dashboard and a JSON view of the current state. The data
@@ -28,7 +29,7 @@ struct Ctx {
 /// network; the page carries the key as ?k=KEY. `blocks` is the hand-picked
 /// block set, present only when the DNS forwarder is running.
 #[allow(clippy::too_many_arguments)]
-pub async fn serve(bind: &str, shared: Shared, key: String, action: Option<Action>, blocks: Option<UserBlock>, board: SharedBoard, contain: SharedContain, exercise: SharedExercise) -> anyhow::Result<()> {
+pub async fn serve(bind: &str, shared: Shared, key: String, action: Option<Action>, blocks: Option<UserBlock>, board: SharedBoard, contain: SharedContain, exercise: SharedExercise, country_block: Option<UserBlock>) -> anyhow::Result<()> {
     let app = Router::new()
         .route("/", get(index))
         .route("/state", get(state))
@@ -44,7 +45,8 @@ pub async fn serve(bind: &str, shared: Shared, key: String, action: Option<Actio
         .route("/contain", post(contain_device))
         .route("/release", post(release_device))
         .route("/drill", post(drill))
-        .with_state(Ctx { shared, key, action, blocks, board, contain, exercise });
+        .route("/countryblock", post(country_block_toggle))
+        .with_state(Ctx { shared, key, action, blocks, board, contain, exercise, country_block });
     let listener = tokio::net::TcpListener::bind(bind).await?;
     axum::serve(listener, app).await?;
     Ok(())
@@ -295,6 +297,40 @@ async fn drill(AxState(ctx): AxState<Ctx>, headers: HeaderMap) -> Response {
     }
 }
 
+#[derive(Deserialize)]
+struct CountryReq {
+    cc: String,
+    /// 1 (default) blocks the country; 0 stops blocking it.
+    on: Option<u8>,
+}
+
+/// Adds or removes a destination country from the block set. A lookup that
+/// resolves into a blocked country is sinkholed, for devices using picket's DNS.
+async fn country_block_toggle(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(r): Query<CountryReq>) -> Response {
+    if !authed(&ctx, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Some(set) = ctx.country_block.clone() else {
+        return (StatusCode::NOT_IMPLEMENTED, "DNS blocking is off; turn on dns_serve").into_response();
+    };
+    let cc = r.cc.trim().to_uppercase();
+    if cc.len() != 2 || !cc.chars().all(|c| c.is_ascii_alphabetic()) {
+        return (StatusCode::BAD_REQUEST, "cc must be a two-letter country code").into_response();
+    }
+    let on = r.on.unwrap_or(1) != 0;
+    let snapshot = {
+        let mut s = set.write().await;
+        if on {
+            s.insert(cc);
+        } else {
+            s.remove(&cc);
+        }
+        s.clone()
+    };
+    let _ = tokio::task::spawn_blocking(move || crate::dnsserver::save_country_block(&snapshot)).await;
+    (StatusCode::OK, if on { "blocked" } else { "unblocked" }).into_response()
+}
+
 async fn index() -> Html<&'static str> {
     Html(PAGE)
 }
@@ -321,6 +357,11 @@ async fn state(AxState(ctx): AxState<Ctx>, headers: HeaderMap) -> Response {
         st.contain_on = c.available();
     }
     st.exercise = ctx.exercise.read().await.clone();
+    if let Some(cb) = &ctx.country_block {
+        let mut v: Vec<String> = cb.read().await.iter().cloned().collect();
+        v.sort();
+        st.country_blocks = v;
+    }
     Json(st).into_response()
 }
 
@@ -457,6 +498,7 @@ body[data-state=look]{--accent:var(--look)}body[data-state=fix]{--accent:var(--f
 .chip.resolved{color:var(--soft)}
 .chip.contained{color:#ff8a9a;border-color:color-mix(in srgb,var(--act) 45%,transparent)}
 .dev .tinybtn{margin-left:.5rem}
+.chead .tinybtn{margin:0 .35rem;flex:none}
 .inbox{background:var(--panel);border:1px solid color-mix(in srgb,var(--accent) 45%,transparent);border-radius:12px;padding:14px 16px;margin-bottom:16px}
 .inbox h2{margin:0 0 .5rem;font-size:.95rem;color:var(--accent)}
 .ask{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;padding:.55rem 0;border-top:1px solid var(--line)}
@@ -836,7 +878,16 @@ function traffic(s){
       const head=el("div","chead");
       head.append(el("span","cflag",flagEmoji(x.cc)));
       const name=el("div","cname");name.append(document.createTextNode(ccName(x.cc)));name.append(Object.assign(el("small"),{textContent:x.cc}));
-      head.append(name,el("div","c",x.count+(x.count===1?" lookup":" lookups")),el("div","cchev","\u25b8"));
+      const cnt=el("div","c",x.count+(x.count===1?" lookup":" lookups"));
+      head.append(name,cnt);
+      if(blockState.active){
+        const blocked=(s.country_blocks||[]).includes(x.cc);
+        const cb=el("button","tinybtn"+(blocked?" on":""));cb.type="button";cb.textContent=blocked?"Unblock":"Block";
+        cb.title=blocked?("Stop blocking "+ccName(x.cc)):("Block traffic that resolves to "+ccName(x.cc));
+        cb.addEventListener("click",async(e)=>{e.stopPropagation();cb.disabled=true;await post("/countryblock?on="+(blocked?0:1)+"&cc="+x.cc);tick();});
+        head.append(cb);
+      }
+      head.append(el("div","cchev","\u25b8"));
       const doms=el("div","cdoms");
       (x.domains||[]).forEach(d=>{const r=el("div");r.append(el("span","cd",d.domain),el("span","c",String(d.count)));doms.append(r);});
       if(!(x.domains||[]).length)doms.append(el("div","sub","No resolved domains recorded."));
@@ -1016,7 +1067,7 @@ function secSig(tab,s){
   switch(tab){
     case"overview":return s.devices.length+"|"+JSON.stringify(s.findings.map(f=>[f.level,f.title,f.device]))+"|"+(dns.total||0)+"/"+(dns.blocked||0)+"|"+(s.traps||[]).join(",")+"|"+(s.since||0);
     case"devices":return JSON.stringify(s.devices)+"|"+JSON.stringify(s.findings.map(f=>[f.device,f.level]))+"|"+JSON.stringify(s.contained)+"|"+s.contain_on;
-    case"traffic":return JSON.stringify(dns)+"|"+s.home+"|"+blockSig();
+    case"traffic":return JSON.stringify(dns)+"|"+s.home+"|"+blockSig()+"|"+JSON.stringify(s.country_blocks);
     case"threats":return JSON.stringify(s.incidents)+"|"+JSON.stringify(s.pending)+"|"+(s.autonomy||"")+"|"+blockSig();
     case"drill":return JSON.stringify(s.exercise);
     case"topology":return JSON.stringify((s.devices||[]).map(d=>[d.ip,d.level,d.kind]))+"|"+JSON.stringify(s.contained);

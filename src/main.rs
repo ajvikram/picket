@@ -62,8 +62,18 @@ async fn main() -> anyhow::Result<()> {
         });
     }
     let user_block: dnsserver::UserBlock = std::sync::Arc::new(tokio::sync::RwLock::new(dnsserver::load_user_block()));
+    let country_block: dnsserver::UserBlock = std::sync::Arc::new(tokio::sync::RwLock::new({
+        let mut set = dnsserver::load_country_block();
+        for c in &cfg.policy.deny_countries {
+            let c = c.trim().to_uppercase();
+            if c.len() == 2 {
+                set.insert(c);
+            }
+        }
+        set
+    }));
     // The dashboard can block domains only when the forwarder is actually running.
-    let web_block = if cfg.dns_serve {
+    let (web_block, web_country) = if cfg.dns_serve {
         let block = std::sync::Arc::new(dnsserver::blocklist(&cfg.dns_block, &cfg.dns_block_file));
         if !block.is_empty() {
             println!("DNS blocking {} domains.", block.len());
@@ -74,10 +84,10 @@ async fn main() -> anyhow::Result<()> {
                 println!("{n} domains blocked by hand from the dashboard.");
             }
         }
-        dnsserver::spawn(cfg.dns_bind.clone(), cfg.dns_port, cfg.dns_upstream.clone(), cfg.dns_doh.clone(), geoip, block, user_block.clone(), tx.clone());
-        Some(user_block.clone())
+        dnsserver::spawn(cfg.dns_bind.clone(), cfg.dns_port, cfg.dns_upstream.clone(), cfg.dns_doh.clone(), geoip, block, user_block.clone(), country_block.clone(), tx.clone());
+        (Some(user_block.clone()), Some(country_block.clone()))
     } else {
-        None
+        (None, None)
     };
     if let (Some(hours), Some(n)) = (cfg.digest_hours, cfg.notify.clone()) {
         let shared = shared.clone();
@@ -111,7 +121,7 @@ async fn main() -> anyhow::Result<()> {
 
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
-        r = web::serve(&cfg.bind, shared.clone(), key, cfg.action.clone(), web_block, board.clone(), contain.clone(), exercise.clone()) => r?,
+        r = web::serve(&cfg.bind, shared.clone(), key, cfg.action.clone(), web_block, board.clone(), contain.clone(), exercise.clone(), web_country) => r?,
         _ = tokio::signal::ctrl_c() => println!("\npicket stopping."),
         _ = term.recv() => println!("\npicket stopping (terminated)."),
     }

@@ -18,11 +18,11 @@ pub type UserBlock = Arc<RwLock<HashSet<String>>>;
 /// blocklist (returns NXDOMAIN), and relays the rest to an upstream resolver.
 /// This feeds the Traffic view and gives ad/tracker/malware blocking.
 #[allow(clippy::too_many_arguments)]
-pub fn spawn(bind: String, port: u16, upstream: String, doh: Option<String>, geoip: Arc<Option<maxminddb::Reader<Vec<u8>>>>, block: Arc<HashSet<String>>, user_block: UserBlock, tx: Sender<Event>) {
+pub fn spawn(bind: String, port: u16, upstream: String, doh: Option<String>, geoip: Arc<Option<maxminddb::Reader<Vec<u8>>>>, block: Arc<HashSet<String>>, user_block: UserBlock, country_block: UserBlock, tx: Sender<Event>) {
     tokio::spawn(async move {
         match upstream.parse::<SocketAddr>() {
             Ok(up) => {
-                if let Err(e) = serve(&bind, port, up, doh, geoip, block, user_block, tx).await {
+                if let Err(e) = serve(&bind, port, up, doh, geoip, block, user_block, country_block, tx).await {
                     eprintln!("picket: dns forwarder on {bind}:{port} stopped: {e}");
                 }
             }
@@ -82,8 +82,35 @@ pub fn save_user_block(set: &HashSet<String>) {
     }
 }
 
+/// The file mirroring the blocked destination countries, one two-letter code a line.
+pub fn country_block_path() -> PathBuf {
+    crate::engine::data_dir().join("country_block.txt")
+}
+
+/// Loads the blocked countries saved earlier.
+pub fn load_country_block() -> HashSet<String> {
+    match std::fs::read_to_string(country_block_path()) {
+        Ok(text) => text.lines().map(|l| l.trim().to_uppercase()).filter(|l| l.len() == 2).collect(),
+        Err(_) => HashSet::new(),
+    }
+}
+
+/// Writes the blocked countries back to disk, sorted.
+pub fn save_country_block(set: &HashSet<String>) {
+    let path = country_block_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut cc: Vec<&String> = set.iter().collect();
+    cc.sort();
+    let body: String = cc.iter().map(|c| format!("{c}\n")).collect();
+    if let Err(e) = std::fs::write(&path, body) {
+        eprintln!("picket: could not write {}: {e}", path.display());
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-async fn serve(bind: &str, port: u16, upstream: SocketAddr, doh: Option<String>, geoip: Arc<Option<maxminddb::Reader<Vec<u8>>>>, block: Arc<HashSet<String>>, user_block: UserBlock, tx: Sender<Event>) -> anyhow::Result<()> {
+async fn serve(bind: &str, port: u16, upstream: SocketAddr, doh: Option<String>, geoip: Arc<Option<maxminddb::Reader<Vec<u8>>>>, block: Arc<HashSet<String>>, user_block: UserBlock, country_block: UserBlock, tx: Sender<Event>) -> anyhow::Result<()> {
     let sock = Arc::new(UdpSocket::bind((bind, port)).await?);
     let doh = Arc::new(doh);
     let http = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().unwrap_or_default();
@@ -95,6 +122,7 @@ async fn serve(bind: &str, port: u16, upstream: SocketAddr, doh: Option<String>,
         let tx = tx.clone();
         let block = block.clone();
         let user_block = user_block.clone();
+        let country_block = country_block.clone();
         let doh = doh.clone();
         let http = http.clone();
         let geoip = geoip.clone();
@@ -125,6 +153,13 @@ async fn serve(bind: &str, port: u16, upstream: SocketAddr, doh: Option<String>,
                     .unwrap_or_default(),
                 Err(_) => String::new(),
             };
+            if !country.is_empty() && { country_block.read().await.contains(&country) } {
+                if let Some(d) = &domain {
+                    let _ = tx.send(Event::new(EventKind::DnsQuery, peer.ip().to_string(), d.clone(), "blocked")).await;
+                }
+                let _ = sock.send_to(&nxdomain(&query), peer).await;
+                return;
+            }
             if let Some(d) = &domain {
                 let _ = tx.send(Event::new(EventKind::DnsQuery, peer.ip().to_string(), d.clone(), country.as_str())).await;
             }

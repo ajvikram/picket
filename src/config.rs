@@ -139,6 +139,11 @@ fn default_lease() -> u64 {
 pub struct Policy {
     #[serde(default)]
     pub autonomy: Autonomy,
+    /// Two-letter country codes to block traffic to (DNS-level: a lookup that
+    /// resolves into one of these countries is sinkholed). Seeds the country
+    /// block set at startup; the dashboard can add or remove more.
+    #[serde(default)]
+    pub deny_countries: Vec<String>,
 }
 
 fn default_true() -> bool {
