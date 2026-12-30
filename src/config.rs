@@ -74,6 +74,31 @@ pub struct Config {
     /// own, and which destinations are allowed. Missing means the defaults.
     #[serde(default)]
     pub policy: Policy,
+    /// ARP-isolation containment. Off by default; a disruptive, human-triggered
+    /// action, so picket never arms it unless this turns it on.
+    #[serde(default)]
+    pub contain: Contain,
+}
+
+/// Settings for ARP-isolation containment (Linux only, needs CAP_NET_RAW).
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Contain {
+    /// Must be true for picket to cut any device off. Default false.
+    #[serde(default)]
+    pub enabled: bool,
+    /// A cut auto-releases after this many minutes, so it never lingers. Default 30.
+    #[serde(default = "default_lease")]
+    pub lease_minutes: u64,
+    /// Log the frames it would send and send nothing, to verify targeting safely.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// Override the interface to send from; otherwise the default route's.
+    #[serde(default)]
+    pub iface: Option<String>,
+}
+
+fn default_lease() -> u64 {
+    30
 }
 
 /// The desired state the defender agent reconciles the network toward: how much
@@ -163,6 +188,7 @@ impl Default for Config {
             ignore: Vec::new(),
             digest_hours: None,
             policy: Policy::default(),
+            contain: Contain::default(),
         }
     }
 }

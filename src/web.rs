@@ -3,6 +3,7 @@ use crate::dnsserver::UserBlock;
 use crate::engine::Shared;
 use crate::model::{Autonomy, Finding, Level};
 use crate::reconcile::{self, SharedBoard};
+use crate::contain::{self, SharedContain};
 use axum::extract::{Query, State as AxState};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
@@ -17,6 +18,7 @@ struct Ctx {
     action: Option<Action>,
     blocks: Option<UserBlock>,
     board: SharedBoard,
+    contain: SharedContain,
 }
 
 /// Serves the homeowner dashboard and a JSON view of the current state. The data
@@ -24,7 +26,7 @@ struct Ctx {
 /// network; the page carries the key as ?k=KEY. `blocks` is the hand-picked
 /// block set, present only when the DNS forwarder is running.
 #[allow(clippy::too_many_arguments)]
-pub async fn serve(bind: &str, shared: Shared, key: String, action: Option<Action>, blocks: Option<UserBlock>, board: SharedBoard) -> anyhow::Result<()> {
+pub async fn serve(bind: &str, shared: Shared, key: String, action: Option<Action>, blocks: Option<UserBlock>, board: SharedBoard, contain: SharedContain) -> anyhow::Result<()> {
     let app = Router::new()
         .route("/", get(index))
         .route("/state", get(state))
@@ -37,7 +39,9 @@ pub async fn serve(bind: &str, shared: Shared, key: String, action: Option<Actio
         .route("/deny", post(deny))
         .route("/undo", post(undo))
         .route("/resolve", post(resolve))
-        .with_state(Ctx { shared, key, action, blocks, board });
+        .route("/contain", post(contain_device))
+        .route("/release", post(release_device))
+        .with_state(Ctx { shared, key, action, blocks, board, contain });
     let listener = tokio::net::TcpListener::bind(bind).await?;
     axum::serve(listener, app).await?;
     Ok(())
@@ -236,6 +240,42 @@ async fn resolve(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(r): Query
     }
 }
 
+#[derive(Deserialize)]
+struct IpReq {
+    ip: String,
+}
+
+/// Cuts a device off the network with ARP isolation, on the user's click. Never
+/// the agent's own doing; the autonomy dial does not reach it.
+async fn contain_device(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(r): Query<IpReq>) -> Response {
+    if !authed(&ctx, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Ok(ip) = r.ip.parse::<std::net::Ipv4Addr>() else {
+        return (StatusCode::BAD_REQUEST, "bad ip").into_response();
+    };
+    match contain::contain(&ctx.contain, ip).await {
+        Ok(()) => {
+            reconcile::record_contain(&ctx.board, &ip.to_string()).await;
+            (StatusCode::OK, "contained").into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
+/// Restores a contained device at once.
+async fn release_device(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(r): Query<IpReq>) -> Response {
+    if !authed(&ctx, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Ok(ip) = r.ip.parse::<std::net::Ipv4Addr>() else {
+        return (StatusCode::BAD_REQUEST, "bad ip").into_response();
+    };
+    let _ = contain::release(&ctx.contain, ip).await;
+    reconcile::record_release(&ctx.board, &ip.to_string()).await;
+    (StatusCode::OK, "released").into_response()
+}
+
 async fn index() -> Html<&'static str> {
     Html(PAGE)
 }
@@ -255,6 +295,11 @@ async fn state(AxState(ctx): AxState<Ctx>, headers: HeaderMap) -> Response {
         st.incidents = b.incidents.clone();
         st.pending = b.pending();
         st.autonomy = b.autonomy;
+    }
+    {
+        let c = ctx.contain.read().await;
+        st.contained = c.view();
+        st.contain_on = c.available();
     }
     Json(st).into_response()
 }
@@ -390,6 +435,8 @@ body[data-state=look]{--accent:var(--look)}body[data-state=fix]{--accent:var(--f
 .chip.open{color:var(--fix);border-color:color-mix(in srgb,var(--fix) 45%,transparent)}
 .chip.contained{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,transparent)}
 .chip.resolved{color:var(--soft)}
+.chip.contained{color:#ff8a9a;border-color:color-mix(in srgb,var(--act) 45%,transparent)}
+.dev .tinybtn{margin-left:.5rem}
 .inbox{background:var(--panel);border:1px solid color-mix(in srgb,var(--accent) 45%,transparent);border-radius:12px;padding:14px 16px;margin-bottom:16px}
 .inbox h2{margin:0 0 .5rem;font-size:.95rem;color:var(--accent)}
 .ask{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;padding:.55rem 0;border-top:1px solid var(--line)}
@@ -625,17 +672,31 @@ function overview(s){
   o.append(traps);
 }
 
+function contCtl(ip,cut){
+  const b=el("button","tinybtn"+(cut?" on":""));b.type="button";b.textContent=cut?"Release":"Contain";
+  b.title=cut?("Restore "+ip+" to the network"):("Cut "+ip+" off the network");
+  b.addEventListener("click",async()=>{
+    if(!cut&&!confirm("Cut "+ip+" off the internet?\nIt stays cut until you release it or its lease ends. Release restores it at once."))return;
+    b.disabled=true;await post((cut?"/release?ip=":"/contain?ip=")+encodeURIComponent(ip));tick();
+  });
+  return b;
+}
 function devices(s){
   const d=document.getElementById("devices");d.textContent="";
   if(!s.devices.length){const e=el("div","empty");e.append(Object.assign(el("b"),{textContent:"No devices yet. "}),document.createTextNode("Set scan_cidr so picket lists your network, or this host can't scan (macOS blocks it)."));d.append(e);return;}
   d.append(house(s.devices));
+  const conSet=new Set((s.contained||[]).map(c=>c.ip));
   const list=el("div","devlist");
   [...s.devices].sort((a,b)=>(rank[b.level]??-1)-(rank[a.level]??-1)||a.ip.localeCompare(b.ip,undefined,{numeric:true})).forEach(v=>{
     const row=el("div","dev");row.append(pane(v));
     const mid=el("div");mid.append(Object.assign(el("b"),{textContent:(v.name||v.kind)+(v.count>1?" x"+v.count:"")}));
     mid.append(el("div","sub",(v.name?v.kind+"  ·  ":"")+(v.count>1?v.count+" devices":v.ip)+(v.ports&&v.ports.length?"  ·  ports "+v.ports.join(", "):"")+(v.lookups?"  ·  "+v.lookups+" lookups":"")));
     if(v.top&&v.top.length)mid.append(el("div","sub","reaches "+v.top.map(x=>x.domain).slice(0,4).join(", ")));
-    row.append(mid);row.append(v.level?el("span","flag "+v.level,words[v.level]):v.new?el("span","flag look","New"):el("span","sub",ago(v.last)));
+    row.append(mid);
+    const cut=conSet.has(v.ip);
+    if(cut)row.append(el("span","chip contained","cut off"));
+    row.append(v.level?el("span","flag "+v.level,words[v.level]):v.new?el("span","flag look","New"):el("span","sub",ago(v.last)));
+    if(s.contain_on&&v.count===1)row.append(contCtl(v.ip,cut));
     list.append(row);
   });
   d.append(list);
@@ -737,7 +798,7 @@ function secSig(tab,s){
   const dns=s.dns||{};
   switch(tab){
     case"overview":return s.devices.length+"|"+JSON.stringify(s.findings.map(f=>[f.level,f.title,f.device]))+"|"+(dns.total||0)+"/"+(dns.blocked||0)+"|"+(s.traps||[]).join(",")+"|"+(s.since||0);
-    case"devices":return JSON.stringify(s.devices)+"|"+JSON.stringify(s.findings.map(f=>[f.device,f.level]));
+    case"devices":return JSON.stringify(s.devices)+"|"+JSON.stringify(s.findings.map(f=>[f.device,f.level]))+"|"+JSON.stringify(s.contained)+"|"+s.contain_on;
     case"traffic":return JSON.stringify(dns)+"|"+s.home+"|"+blockSig();
     case"threats":return JSON.stringify(s.incidents)+"|"+JSON.stringify(s.pending)+"|"+(s.autonomy||"")+"|"+blockSig();
     default:return"";

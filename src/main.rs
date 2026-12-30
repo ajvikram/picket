@@ -1,6 +1,7 @@
 mod action;
 mod arp;
 mod config;
+mod contain;
 mod detect;
 mod dns;
 mod dnsserver;
@@ -92,6 +93,9 @@ async fn main() -> anyhow::Result<()> {
         });
     }
     let board = reconcile::new_board(cfg.policy.autonomy);
+    let contain = contain::init(cfg.contain.clone(), cfg.ignore.clone());
+    contain::boot_recover(&contain).await;
+    tokio::spawn(contain::run(contain.clone()));
     let engine = tokio::spawn(engine::run(rx, shared.clone(), cfg.clone(), board.clone(), web_block.clone()));
 
     println!("picket is watching. Open http://{}/?k={key}", cfg.bind);
@@ -99,11 +103,15 @@ async fn main() -> anyhow::Result<()> {
         println!("No LLM configured; findings show without a plain-language explanation.");
     }
 
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
-        r = web::serve(&cfg.bind, shared.clone(), key, cfg.action.clone(), web_block, board.clone()) => r?,
+        r = web::serve(&cfg.bind, shared.clone(), key, cfg.action.clone(), web_block, board.clone(), contain.clone()) => r?,
         _ = tokio::signal::ctrl_c() => println!("\npicket stopping."),
+        _ = term.recv() => println!("\npicket stopping (terminated)."),
     }
     engine.abort();
+    // Fail-open: never leave a device cut when picket exits.
+    contain::release_all(&contain).await;
     Ok(())
 }
 

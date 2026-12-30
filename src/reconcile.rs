@@ -7,7 +7,7 @@
 
 use crate::dnsserver::{save_user_block, UserBlock};
 use crate::model::{
-    ActionKind, ActionStatus, AgentAction, Autonomy, Finding, Incident, IncidentStatus, Level,
+    now, ActionKind, ActionStatus, AgentAction, Autonomy, Finding, Incident, IncidentStatus, Level,
 };
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -233,6 +233,51 @@ fn settle(a: &mut AgentAction, result: Result<Option<String>, String>) {
             a.status = ActionStatus::Failed;
             a.result = Some(e);
         }
+    }
+}
+
+/// Records a human-initiated containment as an incident with an executed
+/// EgressCut action, so the cut shows in the agent's log with an Undo path. The
+/// ARP work lives in the contain module; this only writes the story.
+pub async fn record_contain(board: &SharedBoard, ip: &str) {
+    let f = Finding::new(
+        Level::Act,
+        "You contained a device",
+        ip,
+        vec![format!("{ip} was cut off the network by ARP isolation, on your command.")],
+    )
+    .advise("The cut lasts until you release it or its lease ends. Release restores it at once.");
+    let key = f.signature();
+    let mut b = board.write().await;
+    let id = b.next_id;
+    b.next_id += 1;
+    let mut act = AgentAction::new(id, ActionKind::EgressCut, ip, "Cut this device off the network (ARP isolation).", ActionStatus::Executed);
+    act.undo = Some("release".into());
+    act.result = Some("done".into());
+    if let Some(inc) = b.incidents.iter_mut().find(|i| i.key == key) {
+        inc.status = IncidentStatus::Contained;
+        inc.updated = now();
+        inc.actions.push(act);
+    } else {
+        let mut inc = Incident::open(f);
+        inc.status = IncidentStatus::Contained;
+        inc.actions.push(act);
+        b.incidents.push(inc);
+    }
+}
+
+/// Marks a device's containment released in the log.
+pub async fn record_release(board: &SharedBoard, ip: &str) {
+    let key = format!("You contained a device|{ip}");
+    let mut b = board.write().await;
+    if let Some(inc) = b.incidents.iter_mut().find(|i| i.key == key) {
+        for a in inc.actions.iter_mut() {
+            if a.kind == ActionKind::EgressCut && a.status == ActionStatus::Executed {
+                a.status = ActionStatus::RolledBack;
+            }
+        }
+        inc.status = IncidentStatus::Resolved;
+        inc.updated = now();
     }
 }
 

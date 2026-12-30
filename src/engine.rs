@@ -24,6 +24,10 @@ pub struct State {
     pub pending: Vec<AgentAction>,
     /// How much the agent may act on its own.
     pub autonomy: Autonomy,
+    /// Devices currently cut off by ARP isolation.
+    pub contained: Vec<crate::contain::ContainedView>,
+    /// Whether containment can act here (on, Linux, interface found).
+    pub contain_on: bool,
     pub devices: Vec<DeviceView>,
     pub dns: DnsView,
     pub traps: Vec<u16>,
