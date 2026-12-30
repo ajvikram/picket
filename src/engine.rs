@@ -287,7 +287,7 @@ async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &Hash
             top.sort_by(|a, b| b.count.cmp(&a.count).then(a.domain.cmp(&b.domain)));
             top.truncate(5);
             let mac = macs.get(ip).cloned().unwrap_or_default();
-            let vendor = vendor_for(&mac).to_string();
+            let vendor = vendor_for(&mac);
             DeviceView {
                 ip: ip.clone(),
                 name: d.name.clone(),
@@ -393,6 +393,8 @@ fn kind(name: &str, ports: &BTreeSet<u16>, vendor: &str, mac: &str) -> String {
         "Smart home".into()
     } else if ven(&["sonos", "bose"]) {
         "Speaker".into()
+    } else if ven(&["blink", "amcrest", "hikvision", "dahua", "reolink", "lorex"]) {
+        "Camera".into()
     } else if ven(&["roku"]) {
         "TV or box".into()
     } else if ven(&["espressif", "tuya", "wyze", "chamberlain", "ecobee", "signify", "belkin"]) {
@@ -747,13 +749,38 @@ const OUI: &[(&str, &str)] = &[
     ("2C:CF:67", "Raspberry Pi"),
 ];
 
-/// Best-effort vendor for a MAC, by its OUI prefix. Empty when unknown.
-pub fn vendor_for(mac: &str) -> &'static str {
+/// A fuller OUI table loaded at runtime from `~/.picket/oui.tsv` (lines of
+/// "AA:BB:CC\tVendor"), if present. The built-in table above is a fallback, so
+/// picket still names the common makers even without the file. Loaded once.
+fn oui_file() -> &'static std::collections::HashMap<String, String> {
+    static MAP: std::sync::OnceLock<std::collections::HashMap<String, String>> = std::sync::OnceLock::new();
+    MAP.get_or_init(|| {
+        let mut m = std::collections::HashMap::new();
+        if let Ok(text) = std::fs::read_to_string(data_dir().join("oui.tsv")) {
+            for line in text.lines() {
+                if let Some((prefix, vendor)) = line.split_once('\t') {
+                    let vendor = vendor.trim();
+                    if !vendor.is_empty() {
+                        m.insert(prefix.trim().to_uppercase(), vendor.to_string());
+                    }
+                }
+            }
+        }
+        m
+    })
+}
+
+/// Best-effort vendor for a MAC, by its OUI prefix: the loaded `oui.tsv` first,
+/// then the small built-in table. Empty when unknown.
+pub fn vendor_for(mac: &str) -> String {
     if mac.len() < 8 {
-        return "";
+        return String::new();
     }
     let prefix = mac[..8].to_uppercase();
-    OUI.iter().find(|(p, _)| *p == prefix).map(|(_, v)| *v).unwrap_or("")
+    if let Some(v) = oui_file().get(&prefix) {
+        return v.clone();
+    }
+    OUI.iter().find(|(p, _)| *p == prefix).map(|(_, v)| v.to_string()).unwrap_or_default()
 }
 
 fn first_path() -> std::path::PathBuf {
