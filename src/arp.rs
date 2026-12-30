@@ -1,7 +1,30 @@
 use crate::model::{Event, EventKind};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::Sender;
+use tokio::sync::RwLock;
+
+/// A live IPv4 -> MAC map of the ARP cache, so the dashboard can show each
+/// device's hardware address and vendor.
+pub type Macs = Arc<RwLock<HashMap<String, String>>>;
+
+/// Refreshes the shared MAC map from the ARP cache every 20s. Read-only.
+pub fn spawn_table(macs: Macs) {
+    tokio::spawn(async move {
+        loop {
+            let table = read_arp().await;
+            {
+                let mut m = macs.write().await;
+                m.clear();
+                for (ip, mac) in table {
+                    m.insert(ip, mac);
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(20)).await;
+        }
+    });
+}
 
 const POLL: u64 = 30;
 const MANY_IPS: usize = 4;

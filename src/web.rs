@@ -509,6 +509,47 @@ section:not([hidden]){animation:fadein .22s ease both}
 .play .outcome{font-size:.82rem;color:var(--soft);margin-top:.3rem}
 .ptag{margin-left:auto;font-size:.66rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ok);align-self:center}
 .play.miss .ptag{color:#ff8a9a}
+/* --- topology map --- */
+.topo{width:100%;background:radial-gradient(circle at 50% 45%,color-mix(in srgb,#5b8cff 8%,transparent),transparent 62%),var(--panel);border:1px solid var(--line);border-radius:14px;margin-top:12px;overflow:hidden}
+.topo svg{width:100%;height:auto;display:block}
+.topolegend{display:flex;gap:1rem;flex-wrap:wrap;color:var(--soft);font-size:.8rem;margin:.6rem .2rem 0}
+.topolegend span{display:flex;align-items:center;gap:.35rem}
+.topolegend i{width:.7rem;height:.7rem;border-radius:50%;border:2px solid currentColor}
+.edge{stroke:color-mix(in srgb,var(--soft) 30%,transparent);stroke-width:1;fill:none}
+.edge.look{stroke:color-mix(in srgb,var(--look) 55%,transparent)}
+.edge.fix{stroke:color-mix(in srgb,var(--fix) 60%,transparent)}
+.edge.act{stroke:color-mix(in srgb,var(--act) 65%,transparent)}
+.edge.flow{stroke-dasharray:3 6;animation:flow 1.1s linear infinite}
+.node{cursor:pointer;color:var(--ink)}
+.node circle.bg{fill:var(--raise);stroke:var(--ok);stroke-width:2;transition:stroke-width .15s,filter .15s}
+.node.look circle.bg{stroke:var(--look)}.node.fix circle.bg{stroke:var(--fix)}.node.act circle.bg{stroke:var(--act)}
+.node.cut circle.bg{stroke-dasharray:3 3;stroke:var(--act)}
+.node:hover circle.bg{filter:brightness(1.45);stroke-width:3}
+.node.act circle.bg{animation:npulse 1.8s ease-in-out infinite}
+@keyframes npulse{0%,100%{stroke-width:2}50%{stroke-width:4}}
+.node text{fill:var(--soft);font-size:9.5px;text-anchor:middle}
+.gw rect{fill:color-mix(in srgb,#5b8cff 22%,var(--raise));stroke:#5b8cff;stroke-width:2}
+.gw text{fill:#eaf0ff;font-weight:700;text-anchor:middle}
+.gw circle.halo{fill:none;stroke:#5b8cff;opacity:.5;animation:halo 2.8s ease-out infinite}
+@keyframes halo{from{r:30;opacity:.45}to{r:58;opacity:0}}
+.glabel{fill:var(--soft);font-size:10.5px;font-weight:600;text-anchor:middle;text-transform:uppercase;letter-spacing:.04em;opacity:.65}
+/* --- device drawer --- */
+#scrim{position:fixed;inset:0;background:#0007;z-index:40;animation:fadein .2s}
+#drawer{position:fixed;top:0;right:0;height:100%;width:min(430px,93vw);background:var(--bg);border-left:1px solid var(--line);z-index:41;padding:22px;overflow-y:auto;box-shadow:-24px 0 60px -24px #000;animation:slidein .26s cubic-bezier(.2,.7,.2,1)}
+@keyframes slidein{from{transform:translateX(100%)}to{transform:none}}
+#drawer .dx{position:absolute;top:14px;right:16px;background:var(--raise);border:1px solid var(--line);color:var(--soft);border-radius:8px;width:34px;height:34px;cursor:pointer;font-size:1.2rem;line-height:1}
+#drawer .dhead{display:flex;align-items:center;gap:.7rem;padding-right:2.2rem}
+#drawer .dhead .ic{width:40px;height:40px;border-radius:10px;background:var(--raise);border:1px solid var(--line);display:grid;place-items:center;flex:none;color:var(--ink)}
+#drawer h2{margin:0;font-size:1.15rem}
+#drawer .dsub{color:var(--soft);font-size:.85rem}
+#drawer .kv{display:grid;grid-template-columns:auto 1fr;gap:.4rem .9rem;margin:1.1rem 0;font-size:.9rem}
+#drawer .kv dt{color:var(--soft)}
+#drawer .kv dd{margin:0;font-variant-numeric:tabular-nums;word-break:break-all}
+#drawer h3{font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;color:var(--soft);margin:1.3rem 0 .5rem}
+.svc{display:flex;gap:.35rem;flex-wrap:wrap}
+.svc span{background:var(--raise);border:1px solid var(--line);border-radius:.4rem;padding:.18rem .55rem;font-size:.8rem;font-variant-numeric:tabular-nums}
+.ddest{display:flex;justify-content:space-between;gap:1rem;font-size:.86rem;padding:.3rem 0;border-top:1px solid var(--line);color:var(--soft)}
+.ddest b{color:var(--ink);font-weight:600;word-break:break-all}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <g id="i-tv" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="1.5"/><path d="M8 20.5h8"/></g>
@@ -533,6 +574,7 @@ section:not([hidden]){animation:fadein .22s ease both}
     <div class="tabs" role="tablist">
       <button role="tab" data-tab="overview" aria-selected="true">Overview</button>
       <button role="tab" data-tab="devices">Devices<span class="n" id="n-dev"></span></button>
+      <button role="tab" data-tab="topology">Topology</button>
       <button role="tab" data-tab="traffic">Traffic<span class="n" id="n-dns"></span></button>
       <button role="tab" data-tab="threats">Threats<span class="n" id="n-thr"></span></button>
       <button role="tab" data-tab="drill">Drill</button>
@@ -553,6 +595,7 @@ section:not([hidden]){animation:fadein .22s ease both}
   </div>
   <section id="overview"></section>
   <section id="devices" hidden></section>
+  <section id="topology" hidden></section>
   <section id="traffic" hidden></section>
   <section id="threats" hidden></section>
   <section id="drill" hidden></section>
@@ -561,6 +604,8 @@ section:not([hidden]){animation:fadein .22s ease both}
 </div>
 <svg id="tip-holder" style="display:none"></svg>
 <div id="tip" hidden></div>
+<div id="scrim" hidden></div>
+<aside id="drawer" hidden aria-label="Device detail"></aside>
 <script>
 {
 const key = new URLSearchParams(location.search).get('k') || '';
@@ -650,7 +695,7 @@ function icon(name){const ns="http://www.w3.org/2000/svg",svg=document.createEle
 
 for(const b of document.querySelectorAll('.tabs button')){
   b.onclick=()=>{curTab=b.dataset.tab;for(const x of document.querySelectorAll('.tabs button'))x.setAttribute('aria-selected',String(x===b));
-    for(const id of ['overview','devices','traffic','threats','drill','history'])document.getElementById(id).hidden=(id!==curTab);
+    for(const id of ['overview','devices','topology','traffic','threats','drill','history'])document.getElementById(id).hidden=(id!==curTab);
     paint(lastState,true);};
 }
 
@@ -761,6 +806,7 @@ function devices(s){
     const mid=el("div");mid.append(Object.assign(el("b"),{textContent:(v.name||v.kind)+(v.count>1?" x"+v.count:"")}));
     mid.append(el("div","sub",(v.name?v.kind+"  ·  ":"")+(v.count>1?v.count+" devices":v.ip)+(v.ports&&v.ports.length?"  ·  ports "+v.ports.join(", "):"")+(v.lookups?"  ·  "+v.lookups+" lookups":"")));
     if(v.top&&v.top.length)mid.append(el("div","sub","reaches "+v.top.map(x=>x.domain).slice(0,4).join(", ")));
+    mid.style.cursor="pointer";mid.addEventListener("click",()=>openDevice(v.ip));
     row.append(mid);
     const cut=conSet.has(v.ip);
     if(cut)row.append(el("span","chip contained","cut off"));
@@ -883,6 +929,80 @@ function drill(s){
   d.append(list);
   d.append(el("div","note","Offline and safe: the attacker address is 203.0.113.9 (reserved for documentation) and no packet is sent."));
 }
+function topology(s){
+  const host=document.getElementById("topology");host.textContent="";
+  const devs=(s.devices||[]).filter(d=>d.ip);
+  if(!devs.length){const e=el("div","empty");e.append(Object.assign(el("b"),{textContent:"No devices to map yet. "}),document.createTextNode("Set scan_cidr so picket can see your network."));host.append(e);return;}
+  const nets={};devs.forEach(d=>{const n=d.ip.split(".").slice(0,3).join(".");nets[n]=(nets[n]||0)+1;});
+  const net=Object.keys(nets).sort((a,b)=>nets[b]-nets[a])[0];const gw=net+".1";
+  const order=["Phone or tablet","Computer","TV or box","Speaker","Camera","Smart home","Printer","Router or Wi-Fi","Device"];
+  const groups={};devs.forEach(d=>{(groups[d.kind]=groups[d.kind]||[]).push(d);});
+  const gkeys=Object.keys(groups).sort((a,b)=>(order.indexOf(a)+99)%100-(order.indexOf(b)+99)%100);
+  const W=940,H=860,cx=W/2,cy=H/2,N=devs.length;
+  const nodes=[],labels=[];
+  let acc=-Math.PI/2;const gap=0.12;
+  gkeys.forEach(k=>{
+    const items=groups[k];
+    const width=Math.max(0.32,(items.length/N)*2*Math.PI-gap);
+    const a0=acc+gap/2;
+    const perRow=Math.max(3,Math.round(Math.sqrt(items.length*width*1.5)));
+    let maxRow=0;
+    items.forEach((d,i)=>{
+      const row=Math.floor(i/perRow),col=i%perRow,cnt=Math.min(perRow,items.length-row*perRow);
+      const t=cnt>1?col/(cnt-1):0.5;const ang=a0+t*width,R=160+row*60;maxRow=Math.max(maxRow,row);
+      nodes.push({d,x:cx+Math.cos(ang)*R,y:cy+Math.sin(ang)*R});
+    });
+    const mid=a0+width/2,lr=160+maxRow*60+48;
+    labels.push({x:cx+Math.cos(mid)*lr,y:cy+Math.sin(mid)*lr,k});
+    acc=a0+width+gap/2;
+  });
+  const conSet=new Set((s.contained||[]).map(c=>c.ip));
+  const esc=t=>String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  let svg='<svg viewBox="0 0 '+W+' '+H+'" xmlns="http://www.w3.org/2000/svg">';
+  nodes.forEach(n=>{const lv=n.d.level||"",active=(n.d.lookups||0)>0;svg+='<line class="edge '+lv+(active?" flow":"")+'" x1="'+cx+'" y1="'+cy+'" x2="'+n.x.toFixed(1)+'" y2="'+n.y.toFixed(1)+'"/>';});
+  labels.forEach(l=>{svg+='<text class="glabel" x="'+l.x.toFixed(1)+'" y="'+l.y.toFixed(1)+'">'+esc(l.k)+'</text>';});
+  svg+='<g class="gw"><circle class="halo" cx="'+cx+'" cy="'+cy+'"/><rect x="'+(cx-48)+'" y="'+(cy-25)+'" width="96" height="50" rx="11"/><text x="'+cx+'" y="'+(cy-2)+'">Gateway</text><text x="'+cx+'" y="'+(cy+15)+'" font-size="10" opacity=".85">'+esc(gw)+'</text></g>';
+  nodes.forEach(n=>{
+    const lv=n.d.level||"",cut=conSet.has(n.d.ip);
+    svg+='<g class="node '+lv+(cut?" cut":"")+'" data-ip="'+esc(n.d.ip)+'" transform="translate('+n.x.toFixed(1)+','+n.y.toFixed(1)+')"><circle class="bg" r="15"/><use href="#i-'+iconOf(n.d.kind)+'" x="-8.5" y="-8.5" width="17" height="17"/></g>';
+  });
+  svg+="</svg>";
+  const wrap=el("div","topo");wrap.innerHTML=svg;host.append(wrap);
+  const leg=el("div","topolegend");
+  [["All good","var(--ok)"],["Look","var(--look)"],["Fix","var(--fix)"],["Act","var(--act)"],["Contained","var(--act)"]].forEach(([t,c])=>{const sp=el("span");const i=el("i");i.style.color=c;sp.append(i,document.createTextNode(t));leg.append(sp);});
+  host.append(leg);
+  wrap.querySelectorAll(".node").forEach(g=>{
+    g.addEventListener("click",()=>openDevice(g.dataset.ip));
+    g.addEventListener("pointerenter",e=>topoTip(e,g.dataset.ip));
+    g.addEventListener("pointerleave",()=>{document.getElementById("tip").hidden=true;});
+  });
+}
+function topoTip(e,ip){
+  const d=(lastState.devices||[]).find(x=>x.ip===ip);if(!d)return;
+  const tp=document.getElementById("tip");tp.hidden=false;
+  tp.textContent=(d.name||d.ip)+"  ·  "+d.kind+(d.vendor?"  ·  "+d.vendor:"");
+  const r=e.currentTarget.getBoundingClientRect();
+  tp.style.left=Math.min(innerWidth-130,Math.max(130,r.left+r.width/2))+"px";tp.style.top=(r.top-10)+"px";
+}
+function openDevice(ip){
+  const d=(lastState.devices||[]).find(x=>x.ip===ip);if(!d)return;
+  const dr=document.getElementById("drawer"),sc=document.getElementById("scrim");dr.textContent="";
+  const x=el("button","dx");x.type="button";x.textContent="\u00d7";x.addEventListener("click",closeDrawer);dr.append(x);
+  const head=el("div","dhead"),ic=el("div","ic");ic.append(icon(iconOf(d.kind)));
+  const ht=el("div");ht.append(el("h2",null,d.name||d.kind),el("div","dsub",d.kind+(d.vendor?"  ·  "+d.vendor:"")));
+  head.append(ic,ht);dr.append(head);
+  if(d.level){const b=el("div","advice");b.style.color="var(--"+d.level+")";b.style.marginTop=".6rem";b.textContent=words[d.level];dr.append(b);}
+  const kv=el("dl","kv"),add=(k,v)=>{if(v==null||v==="")return;kv.append(el("dt",null,k),el("dd",null,String(v)));};
+  add("IP",d.ip);add("MAC",d.mac||"unknown");add("Vendor",d.vendor);add("First seen",d.first_seen?ago(d.first_seen):"unknown");add("Last seen",ago(d.last));add("DNS lookups",d.lookups||0);
+  dr.append(kv);
+  if(d.ports&&d.ports.length){dr.append(el("h3",null,"Open ports"));const sv=el("div","svc");d.ports.forEach(p=>sv.append(el("span",null,String(p))));dr.append(sv);}
+  if(d.top&&d.top.length){dr.append(el("h3",null,"Top destinations"));d.top.slice(0,8).forEach(t=>{const r=el("div","ddest");r.append(el("b",null,t.domain),el("span",null,String(t.count)));dr.append(r);});}
+  if(lastState.contain_on){dr.append(el("h3",null,"Action"));const cut=(lastState.contained||[]).some(c=>c.ip===d.ip);dr.append(contCtl(d.ip,cut));}
+  dr.hidden=false;sc.hidden=false;
+}
+function closeDrawer(){document.getElementById("drawer").hidden=true;document.getElementById("scrim").hidden=true;}
+document.getElementById("scrim").addEventListener("click",closeDrawer);
+addEventListener("keydown",e=>{if(e.key==="Escape")closeDrawer();});
 const tip=document.getElementById("tip");
 function showName(e){const at=e.target.closest?.(".pane[aria-label]");tip.hidden=!at||e.type==="focusout";if(tip.hidden)return;const box=at.getBoundingClientRect();tip.textContent=at.getAttribute("aria-label");tip.style.left=Math.min(innerWidth-130,Math.max(130,box.left+box.width/2))+"px";tip.style.top=box.top-8+"px";}
 for(const k of ["pointerover","focusin","focusout"])document.addEventListener(k,showName);
@@ -899,6 +1019,7 @@ function secSig(tab,s){
     case"traffic":return JSON.stringify(dns)+"|"+s.home+"|"+blockSig();
     case"threats":return JSON.stringify(s.incidents)+"|"+JSON.stringify(s.pending)+"|"+(s.autonomy||"")+"|"+blockSig();
     case"drill":return JSON.stringify(s.exercise);
+    case"topology":return JSON.stringify((s.devices||[]).map(d=>[d.ip,d.level,d.kind]))+"|"+JSON.stringify(s.contained);
     default:return"";
   }
 }
@@ -907,7 +1028,7 @@ function secSig(tab,s){
 function paint(s,force){
   const hsig=(s.findings.map(f=>f.level).join(",")||"-")+"|"+s.devices.length+"|"+((s.dns&&s.dns.total)||0)+"|"+s.findings.length+"|"+((s.pending||[]).length)+"|"+(s.autonomy||"");
   if(force||sig.h!==hsig){header(s);sig.h=hsig;}
-  const fn={overview,devices,traffic,threats,drill}[curTab];
+  const fn={overview,devices,topology,traffic,threats,drill}[curTab];
   if(fn){const ts=secSig(curTab,s);if(force||sig[curTab]!==ts){fn(s);sig[curTab]=ts;}}
 }
 function render(s){s.findings=s.findings||[];s.devices=s.devices||[];lastState=s;homeCC=(s.home&&CENT[s.home])?s.home:"US";paint(s,false);}

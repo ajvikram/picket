@@ -3,6 +3,7 @@ use crate::detect::Detector;
 use crate::model::{AgentAction, Autonomy, Event, EventKind, Finding, Incident, Level};
 use crate::reconcile::{self, SharedBoard};
 use crate::dnsserver::UserBlock;
+use crate::arp;
 use crate::{llm, notify};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -44,6 +45,9 @@ pub struct DeviceView {
     pub ip: String,
     pub name: String,
     pub kind: String,
+    pub mac: String,
+    pub vendor: String,
+    pub first_seen: i64,
     pub ports: Vec<u16>,
     pub level: Option<Level>,
     pub last: i64,
@@ -100,7 +104,7 @@ struct Dev {
 
 /// The one place that turns events into the dashboard. Detectors decide
 /// findings; the inventory and traffic views are accumulated from the events.
-pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config, board: SharedBoard, user_block: Option<UserBlock>) {
+pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config, board: SharedBoard, user_block: Option<UserBlock>, macs: arp::Macs) {
     let mut detector = Detector::new(cfg.dns_watch.clone());
     let local: HashSet<String> = ["127.0.0.1".to_string(), "::1".to_string()]
         .into_iter()
@@ -109,6 +113,7 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config, board: Sh
         .collect();
     let mut known = load_known();
     let first_run = known.is_empty();
+    let mut first_seen: HashMap<String, i64> = load_first();
     let mut fresh: HashSet<String> = HashSet::new();
 
     let mut devices: BTreeMap<String, Dev> = BTreeMap::new();
@@ -134,6 +139,10 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config, board: Sh
                 d.last = ev.ts;
                 if !ev.detail.is_empty() {
                     d.name = ev.detail.clone();
+                }
+                if !first_seen.contains_key(&ev.dst) {
+                    first_seen.insert(ev.dst.clone(), ev.ts);
+                    save_first(&first_seen);
                 }
                 if !known.contains(&ev.dst) {
                     known.insert(ev.dst.clone());
@@ -229,7 +238,8 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config, board: Sh
             let b = board.read().await;
             (b.findings(), b.incidents.clone(), b.pending(), b.autonomy)
         };
-        publish(&shared, &devices, &counts, &per_dev, &recent, total, blocked, &countries, &country_domains, &fresh, &findings, incidents, pending, autonomy).await;
+        let macsnap = macs.read().await.clone();
+        publish(&shared, &devices, &counts, &per_dev, &recent, total, blocked, &countries, &country_domains, &fresh, &findings, incidents, pending, autonomy, &macsnap, &first_seen).await;
         if added {
             save(&findings);
         }
@@ -256,7 +266,7 @@ async fn enforce(cfg: &Config, f: &Finding) {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &HashMap<String, u64>, per_dev: &HashMap<String, HashMap<String, u64>>, recent: &VecDeque<DnsLine>, total: u64, blocked: u64, countries: &HashMap<String, u64>, country_domains: &HashMap<String, HashMap<String, u64>>, fresh: &HashSet<String>, findings: &[Finding], incidents: Vec<Incident>, pending: Vec<AgentAction>, autonomy: Autonomy) {
+async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &HashMap<String, u64>, per_dev: &HashMap<String, HashMap<String, u64>>, recent: &VecDeque<DnsLine>, total: u64, blocked: u64, countries: &HashMap<String, u64>, country_domains: &HashMap<String, HashMap<String, u64>>, fresh: &HashSet<String>, findings: &[Finding], incidents: Vec<Incident>, pending: Vec<AgentAction>, autonomy: Autonomy, macs: &HashMap<String, String>, first_seen: &HashMap<String, i64>) {
     let mut worst: HashMap<&str, Level> = HashMap::new();
     for f in findings {
         let e = worst.entry(f.device.as_str()).or_insert(f.level);
@@ -274,10 +284,15 @@ async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &Hash
                 .unwrap_or_default();
             top.sort_by(|a, b| b.count.cmp(&a.count).then(a.domain.cmp(&b.domain)));
             top.truncate(5);
+            let mac = macs.get(ip).cloned().unwrap_or_default();
+            let vendor = vendor_for(&mac).to_string();
             DeviceView {
                 ip: ip.clone(),
                 name: d.name.clone(),
                 kind: kind(&d.name, &d.ports),
+                vendor,
+                first_seen: first_seen.get(ip).copied().unwrap_or(0),
+                mac,
                 ports: d.ports.iter().copied().collect(),
                 level: worst.get(ip.as_str()).copied(),
                 last: d.last,
@@ -503,6 +518,77 @@ impl DnsLog {
 }
 
 /// The set of device IPs seen before, so a genuinely new one can be flagged.
+/// A small, best-effort table of MAC prefixes (OUIs) to vendors, for the common
+/// home-network makers. Partial by design; an unknown prefix shows no vendor.
+const OUI: &[(&str, &str)] = &[
+    ("B8:27:EB", "Raspberry Pi"),
+    ("DC:A6:32", "Raspberry Pi"),
+    ("E4:5F:01", "Raspberry Pi"),
+    ("3C:5A:B4", "Google"),
+    ("54:60:09", "Google"),
+    ("F4:F5:D8", "Google"),
+    ("F4:F5:E8", "Google"),
+    ("1C:F2:9A", "Google"),
+    ("00:1A:11", "Google"),
+    ("24:0A:C4", "Espressif (ESP IoT)"),
+    ("30:AE:A4", "Espressif (ESP IoT)"),
+    ("7C:9E:BD", "Espressif (ESP IoT)"),
+    ("A0:20:A6", "Espressif (ESP IoT)"),
+    ("8C:AA:B5", "Espressif (ESP IoT)"),
+    ("A4:83:E7", "Apple"),
+    ("F0:18:98", "Apple"),
+    ("3C:07:54", "Apple"),
+    ("DC:A9:04", "Apple"),
+    ("88:66:5A", "Apple"),
+    ("AC:BC:32", "Apple"),
+    ("00:0E:58", "Sonos"),
+    ("48:A6:B8", "Sonos"),
+    ("5C:AA:FD", "Sonos"),
+    ("B8:E9:37", "Sonos"),
+    ("94:9F:3E", "Sonos"),
+    ("CC:6D:A0", "Roku"),
+    ("B0:A7:37", "Roku"),
+    ("D8:31:34", "Roku"),
+    ("AC:3A:7A", "Roku"),
+    ("44:65:0D", "Amazon"),
+    ("F0:81:73", "Amazon"),
+    ("68:37:E9", "Amazon"),
+    ("74:C2:46", "Amazon"),
+    ("FC:65:DE", "Amazon"),
+    ("FC:EC:DA", "Ubiquiti"),
+    ("78:8A:20", "Ubiquiti"),
+    ("E0:63:DA", "Ubiquiti"),
+    ("50:C7:BF", "TP-Link"),
+    ("EC:08:6B", "TP-Link"),
+    ("00:1B:21", "Intel"),
+    ("8C:16:45", "Intel"),
+    ("94:65:9C", "Intel"),
+];
+
+/// Best-effort vendor for a MAC, by its OUI prefix. Empty when unknown.
+pub fn vendor_for(mac: &str) -> &'static str {
+    if mac.len() < 8 {
+        return "";
+    }
+    let prefix = mac[..8].to_uppercase();
+    OUI.iter().find(|(p, _)| *p == prefix).map(|(_, v)| *v).unwrap_or("")
+}
+
+fn first_path() -> std::path::PathBuf {
+    data_dir().join("first_seen.json")
+}
+
+fn load_first() -> HashMap<String, i64> {
+    std::fs::read_to_string(first_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn save_first(map: &HashMap<String, i64>) {
+    if let Ok(json) = serde_json::to_vec(map) {
+        let _ = std::fs::create_dir_all(data_dir());
+        let _ = std::fs::write(first_path(), json);
+    }
+}
+
 fn load_known() -> HashSet<String> {
     std::fs::read_to_string(data_dir().join("known.json"))
         .ok()

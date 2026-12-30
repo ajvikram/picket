@@ -34,6 +34,8 @@ async fn main() -> anyhow::Result<()> {
     if cfg.arp_watch {
         arp::spawn(tx.clone());
     }
+    let macs: arp::Macs = std::sync::Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new()));
+    arp::spawn_table(macs.clone());
     hunt::spawn(cfg.hunt.clone(), shared.clone(), tx.clone());
     if let Some(log) = cfg.dns_log.clone() {
         dns::spawn(log, tx.clone());
@@ -100,7 +102,7 @@ async fn main() -> anyhow::Result<()> {
     let exercise = redteam::shared();
     contain::boot_recover(&contain).await;
     tokio::spawn(contain::run(contain.clone()));
-    let engine = tokio::spawn(engine::run(rx, shared.clone(), cfg.clone(), board.clone(), web_block.clone()));
+    let engine = tokio::spawn(engine::run(rx, shared.clone(), cfg.clone(), board.clone(), web_block.clone(), macs.clone()));
 
     println!("picket is watching. Open http://{}/?k={key}", cfg.bind);
     if cfg.llm.is_none() {
