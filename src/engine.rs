@@ -291,7 +291,7 @@ async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &Hash
             DeviceView {
                 ip: ip.clone(),
                 name: d.name.clone(),
-                kind: kind(&d.name, &d.ports),
+                kind: kind(&d.name, &d.ports, &vendor, &mac),
                 vendor,
                 first_seen: first_seen.get(ip).copied().unwrap_or(0),
                 mac,
@@ -366,11 +366,15 @@ fn dedup_named(views: Vec<DeviceView>) -> Vec<DeviceView> {
     out
 }
 
-/// A rough kind, guessed from the reverse-DNS name first and the open ports
-/// second, so the house groups devices the way a person would.
-fn kind(name: &str, ports: &BTreeSet<u16>) -> String {
+/// A rough kind, guessed from the reverse-DNS name first, the MAC vendor and
+/// open ports next, so the house groups devices the way a person would. On a
+/// subnet with no reverse DNS (a router that names nothing), the MAC vendor is
+/// often the only clue, so it earns its own pass before the port heuristics.
+fn kind(name: &str, ports: &BTreeSet<u16>, vendor: &str, mac: &str) -> String {
     let n = name.to_lowercase();
     let has = |pats: &[&str]| pats.iter().any(|p| n.contains(p));
+    let v = vendor.to_lowercase();
+    let ven = |pats: &[&str]| pats.iter().any(|p| v.contains(p));
     if has(&["iphone", "ipad", "pixel", "galaxy", "-phone", "android"]) {
         "Phone or tablet".into()
     } else if has(&["apple-tv", "appletv", "directv", "roku", "firetv", "fire-tv", "chromecast", "shield", "-tv"]) {
@@ -387,6 +391,18 @@ fn kind(name: &str, ports: &BTreeSet<u16>) -> String {
         "Router or Wi-Fi".into()
     } else if has(&["myq", "plug", "kasa", "shelly", "tasmota", "bulb", "thermostat", "-lock", "charger"]) {
         "Smart home".into()
+    } else if ven(&["sonos", "bose"]) {
+        "Speaker".into()
+    } else if ven(&["roku"]) {
+        "TV or box".into()
+    } else if ven(&["espressif", "tuya", "wyze", "chamberlain", "ecobee", "signify", "belkin"]) {
+        "Smart home".into()
+    } else if ven(&["raspberry"]) {
+        "Computer".into()
+    } else if ven(&["ubiquiti", "netgear"]) {
+        "Router or Wi-Fi".into()
+    } else if ven(&["epson", "canon", "brother"]) {
+        "Printer".into()
     } else if ports.contains(&5555) {
         "TV or box".into()
     } else if ports.contains(&554) {
@@ -397,9 +413,21 @@ fn kind(name: &str, ports: &BTreeSet<u16>) -> String {
         "Computer".into()
     } else if ports.contains(&80) || ports.contains(&443) {
         "Router or Wi-Fi".into()
+    } else if is_random_mac(mac) {
+        // A locally-administered (randomised) MAC with no other clue is almost
+        // always a phone or tablet using MAC privacy.
+        "Phone or tablet".into()
     } else {
         "Device".into()
     }
+}
+
+/// True for a locally-administered (randomised) MAC — the U/L bit set in the
+/// first octet. Phones and tablets use these for Wi-Fi privacy.
+fn is_random_mac(mac: &str) -> bool {
+    u8::from_str_radix(mac.get(0..2).unwrap_or(""), 16)
+        .map(|b| b & 0x02 != 0)
+        .unwrap_or(false)
 }
 
 fn save(findings: &[Finding]) {
@@ -565,6 +593,158 @@ const OUI: &[(&str, &str)] = &[
     ("00:1B:21", "Intel"),
     ("8C:16:45", "Intel"),
     ("94:65:9C", "Intel"),
+    ("00:03:93", "Apple"),
+    ("00:0A:95", "Apple"),
+    ("00:17:F2", "Apple"),
+    ("00:1E:C2", "Apple"),
+    ("00:21:E9", "Apple"),
+    ("00:23:DF", "Apple"),
+    ("00:25:00", "Apple"),
+    ("00:26:BB", "Apple"),
+    ("28:CF:E9", "Apple"),
+    ("3C:15:C2", "Apple"),
+    ("40:6C:8F", "Apple"),
+    ("68:A8:6D", "Apple"),
+    ("70:56:81", "Apple"),
+    ("7C:D1:C3", "Apple"),
+    ("88:63:DF", "Apple"),
+    ("90:B2:1F", "Apple"),
+    ("A4:5E:60", "Apple"),
+    ("AC:87:A3", "Apple"),
+    ("B8:17:C2", "Apple"),
+    ("D0:03:4B", "Apple"),
+    ("F0:DB:F8", "Apple"),
+    ("F4:0F:24", "Apple"),
+    ("00:12:FB", "Samsung"),
+    ("00:15:99", "Samsung"),
+    ("00:16:32", "Samsung"),
+    ("34:23:BA", "Samsung"),
+    ("5C:0A:5B", "Samsung"),
+    ("78:1F:DB", "Samsung"),
+    ("8C:77:12", "Samsung"),
+    ("BC:20:A4", "Samsung"),
+    ("E8:50:8B", "Samsung"),
+    ("20:DF:B9", "Google"),
+    ("48:D6:D5", "Google"),
+    ("6C:AD:F8", "Google"),
+    ("94:EB:2C", "Google"),
+    ("A4:77:33", "Google"),
+    ("D8:6C:63", "Google"),
+    ("E4:F0:42", "Google"),
+    ("14:22:3B", "Google"),
+    ("34:D2:70", "Amazon"),
+    ("40:B4:CD", "Amazon"),
+    ("50:DC:E7", "Amazon"),
+    ("68:54:FD", "Amazon"),
+    ("84:D6:D0", "Amazon"),
+    ("AC:63:BE", "Amazon"),
+    ("F0:27:2D", "Amazon"),
+    ("08:05:81", "Roku"),
+    ("20:EF:BD", "Roku"),
+    ("B8:3E:59", "Roku"),
+    ("DC:3A:5E", "Roku"),
+    ("24:6F:28", "Espressif (ESP IoT)"),
+    ("3C:61:05", "Espressif (ESP IoT)"),
+    ("48:3F:DA", "Espressif (ESP IoT)"),
+    ("60:01:94", "Espressif (ESP IoT)"),
+    ("84:0D:8E", "Espressif (ESP IoT)"),
+    ("84:F3:EB", "Espressif (ESP IoT)"),
+    ("8C:CE:4E", "Espressif (ESP IoT)"),
+    ("98:F4:AB", "Espressif (ESP IoT)"),
+    ("A4:CF:12", "Espressif (ESP IoT)"),
+    ("B4:E6:2D", "Espressif (ESP IoT)"),
+    ("C4:4F:33", "Espressif (ESP IoT)"),
+    ("CC:50:E3", "Espressif (ESP IoT)"),
+    ("DC:4F:22", "Espressif (ESP IoT)"),
+    ("EC:FA:BC", "Espressif (ESP IoT)"),
+    ("00:31:92", "TP-Link"),
+    ("14:CC:20", "TP-Link"),
+    ("1C:3B:F3", "TP-Link"),
+    ("60:32:B1", "TP-Link"),
+    ("98:DA:C4", "TP-Link"),
+    ("AC:84:C6", "TP-Link"),
+    ("B0:4E:26", "TP-Link"),
+    ("C0:06:C3", "TP-Link"),
+    ("04:18:D6", "Ubiquiti"),
+    ("24:5A:4C", "Ubiquiti"),
+    ("68:72:51", "Ubiquiti"),
+    ("74:83:C2", "Ubiquiti"),
+    ("80:2A:A8", "Ubiquiti"),
+    ("B4:FB:E4", "Ubiquiti"),
+    ("DC:9F:DB", "Ubiquiti"),
+    ("F0:9F:C2", "Ubiquiti"),
+    ("00:14:6C", "Netgear"),
+    ("20:E5:2A", "Netgear"),
+    ("28:C6:8E", "Netgear"),
+    ("44:94:FC", "Netgear"),
+    ("9C:3D:CF", "Netgear"),
+    ("A0:40:A0", "Netgear"),
+    ("C0:3F:0E", "Netgear"),
+    ("E0:46:9A", "Netgear"),
+    ("04:52:C7", "Bose"),
+    ("2C:41:A1", "Bose"),
+    ("40:3F:8C", "Bose"),
+    ("60:AB:D2", "Bose"),
+    ("88:4A:EA", "Bose"),
+    ("C8:DF:84", "Bose"),
+    ("00:13:A9", "Sony"),
+    ("00:24:BE", "Sony"),
+    ("30:F9:ED", "Sony"),
+    ("54:42:49", "Sony"),
+    ("78:84:3C", "Sony"),
+    ("AC:9B:0A", "Sony"),
+    ("FC:F1:52", "Sony"),
+    ("00:1C:62", "LG"),
+    ("00:1E:75", "LG"),
+    ("10:F9:6F", "LG"),
+    ("2C:54:CF", "LG"),
+    ("34:FC:EF", "LG"),
+    ("58:A2:B5", "LG"),
+    ("88:C9:D0", "LG"),
+    ("A8:16:B2", "LG"),
+    ("C4:36:6C", "LG"),
+    ("00:00:48", "Epson"),
+    ("00:26:AB", "Epson"),
+    ("38:1A:52", "Epson"),
+    ("44:D2:44", "Epson"),
+    ("64:EB:8C", "Epson"),
+    ("00:1E:8F", "Canon"),
+    ("2C:9E:FC", "Canon"),
+    ("88:87:17", "Canon"),
+    ("00:1B:A9", "Brother"),
+    ("00:80:77", "Brother"),
+    ("30:05:5C", "Brother"),
+    ("00:1F:29", "HP"),
+    ("3C:D9:2B", "HP"),
+    ("70:5A:0F", "HP"),
+    ("9C:B6:54", "HP"),
+    ("A0:48:1C", "HP"),
+    ("00:17:88", "Signify"),
+    ("EC:B5:FA", "Signify"),
+    ("2C:AA:8E", "Wyze"),
+    ("7C:78:B2", "Wyze"),
+    ("A4:DA:22", "Wyze"),
+    ("34:3E:A4", "Ring"),
+    ("54:E0:19", "Ring"),
+    ("74:C6:3B", "Ring"),
+    ("B0:09:DA", "Ring"),
+    ("44:61:32", "Ecobee"),
+    ("64:52:99", "Chamberlain"),
+    ("94:4A:0C", "Chamberlain"),
+    ("08:86:3B", "Belkin"),
+    ("14:91:82", "Belkin"),
+    ("24:F5:A2", "Belkin"),
+    ("94:10:3E", "Belkin"),
+    ("EC:1A:59", "Belkin"),
+    ("10:D5:61", "Tuya"),
+    ("18:DE:50", "Tuya"),
+    ("50:02:91", "Tuya"),
+    ("68:57:2D", "Tuya"),
+    ("84:E3:42", "Tuya"),
+    ("D4:A6:51", "Tuya"),
+    ("28:CD:C1", "Raspberry Pi"),
+    ("D8:3A:DD", "Raspberry Pi"),
+    ("2C:CF:67", "Raspberry Pi"),
 ];
 
 /// Best-effort vendor for a MAC, by its OUI prefix. Empty when unknown.
@@ -602,5 +782,58 @@ fn save_known(set: &HashSet<String>) {
     if let Ok(json) = serde_json::to_vec(set) {
         let _ = std::fs::create_dir_all(data_dir());
         let _ = std::fs::write(data_dir().join("known.json"), json);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_random_mac, kind, vendor_for};
+    use std::collections::BTreeSet;
+
+    fn ports(list: &[u16]) -> BTreeSet<u16> {
+        list.iter().copied().collect()
+    }
+
+    #[test]
+    fn name_wins_over_everything() {
+        assert_eq!(kind("apple-tv.lan", &ports(&[]), "", ""), "TV or box");
+        assert_eq!(kind("bose-soundbar.lan", &ports(&[]), "", ""), "Speaker");
+    }
+
+    #[test]
+    fn vendor_classifies_when_no_name() {
+        // A quiet neighbour with only a MAC vendor still gets a kind.
+        assert_eq!(kind("", &ports(&[]), "Sonos", "00:0e:58:11:22:33"), "Speaker");
+        assert_eq!(kind("", &ports(&[]), "Roku", "cc:6d:a0:11:22:33"), "TV or box");
+        assert_eq!(kind("", &ports(&[]), "Espressif (ESP IoT)", "a0:20:a6:11:22:33"), "Smart home");
+        assert_eq!(kind("", &ports(&[]), "Ubiquiti", "fc:ec:da:11:22:33"), "Router or Wi-Fi");
+        assert_eq!(kind("", &ports(&[]), "Raspberry Pi", "b8:27:eb:11:22:33"), "Computer");
+    }
+
+    #[test]
+    fn ports_still_classify_without_name_or_vendor() {
+        assert_eq!(kind("", &ports(&[554]), "", "00:11:22:33:44:55"), "Camera");
+        assert_eq!(kind("", &ports(&[22]), "", "00:11:22:33:44:55"), "Computer");
+    }
+
+    #[test]
+    fn randomised_mac_reads_as_a_phone() {
+        // Locally-administered MAC, no other clue: almost always a phone.
+        assert_eq!(kind("", &ports(&[]), "", "2a:2a:15:28:01:a4"), "Phone or tablet");
+        // A real OUI with no other clue stays unknown, not a phone.
+        assert_eq!(kind("", &ports(&[]), "", "00:11:22:33:44:55"), "Device");
+    }
+
+    #[test]
+    fn random_mac_bit() {
+        assert!(is_random_mac("2a:2a:15:28:01:a4")); // U/L bit set
+        assert!(!is_random_mac("a0:20:a6:23:76:e4")); // globally unique
+    }
+
+    #[test]
+    fn vendor_table_resolves_new_prefixes() {
+        assert_eq!(vendor_for("24:6f:28:11:22:33"), "Espressif (ESP IoT)");
+        assert_eq!(vendor_for("d0:03:4b:04:eb:fb"), "Apple");
+        assert_eq!(vendor_for("ff:ff:ff:ff:ff:ff"), "");
     }
 }

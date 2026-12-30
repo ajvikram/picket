@@ -36,7 +36,7 @@ async fn main() -> anyhow::Result<()> {
         arp::spawn(tx.clone());
     }
     let macs: arp::Macs = std::sync::Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new()));
-    arp::spawn_table(macs.clone());
+    arp::spawn_table(macs.clone(), tx.clone());
     hunt::spawn(cfg.hunt.clone(), shared.clone(), tx.clone());
     if let Some(log) = cfg.dns_log.clone() {
         dns::spawn(log, tx.clone());
