@@ -989,29 +989,33 @@ function topology(s){
   const order=["Phone or tablet","Computer","TV or box","Speaker","Camera","Smart home","Printer","Router or Wi-Fi","Device"];
   const groups={};devs.forEach(d=>{(groups[d.kind]=groups[d.kind]||[]).push(d);});
   const gkeys=Object.keys(groups).sort((a,b)=>(order.indexOf(a)+99)%100-(order.indexOf(b)+99)%100);
-  const W=940,H=860,cx=W/2,cy=H/2,N=devs.length;
+  const N=devs.length,gap=0.14,baseR=150,ringGap=60,minChord=42;
+  const wts=gkeys.map(k=>Math.sqrt(groups[k].length)+0.5);
+  const wsum=wts.reduce((a,b)=>a+b,0)||1,span=2*Math.PI-gap*gkeys.length;
   const nodes=[],labels=[];
-  let acc=-Math.PI/2;const gap=0.12;
-  gkeys.forEach(k=>{
-    const items=groups[k];
-    const width=Math.max(0.32,(items.length/N)*2*Math.PI-gap);
-    const a0=acc+gap/2;
-    const perRow=Math.max(3,Math.round(Math.sqrt(items.length*width*1.5)));
-    let maxRow=0;
-    items.forEach((d,i)=>{
-      const row=Math.floor(i/perRow),col=i%perRow,cnt=Math.min(perRow,items.length-row*perRow);
-      const t=cnt>1?col/(cnt-1):0.5;const ang=a0+t*width,R=160+row*60;maxRow=Math.max(maxRow,row);
-      nodes.push({d,x:cx+Math.cos(ang)*R,y:cy+Math.sin(ang)*R});
-    });
-    const mid=a0+width/2,lr=160+maxRow*60+48;
-    labels.push({x:cx+Math.cos(mid)*lr,y:cy+Math.sin(mid)*lr,k});
-    acc=a0+width+gap/2;
+  let acc=-Math.PI/2,maxR=baseR;
+  gkeys.forEach((k,gi)=>{
+    const items=groups[k],w=Math.max(span*wts[gi]/wsum,1e-4),a0=acc+gap/2,a1=a0+w;
+    const pad=Math.min(0.09,w*0.35),na0=a0+pad,naw=Math.max(w-2*pad,1e-4);
+    let placed=0,ring=0,outerR=baseR;
+    while(placed<items.length){
+      const R=baseR+ring*ringGap,cap=Math.max(1,Math.floor(naw*R/minChord)+1),rowN=items.slice(placed,placed+cap);
+      rowN.forEach((d,i)=>{const ang=rowN.length>1?na0+(i/(rowN.length-1))*naw:na0+naw/2;nodes.push({d,dx:Math.cos(ang)*R,dy:Math.sin(ang)*R});});
+      outerR=R;placed+=rowN.length;ring++;
+    }
+    maxR=Math.max(maxR,outerR);
+    const mid=(a0+a1)/2,lr=outerR+36,ca=Math.cos(mid);
+    labels.push({k,lx:ca*lr,ly:Math.sin(mid)*lr,anchor:ca>0.34?"start":ca<-0.34?"end":"middle"});
+    acc=a1+gap/2;
   });
+  const extent=maxR+128,cx=extent,cy=extent,W=Math.round(2*extent),H=W;
+  nodes.forEach(n=>{n.x=cx+n.dx;n.y=cy+n.dy;});
+  labels.forEach(l=>{l.x=cx+l.lx;l.y=cy+l.ly;});
   const conSet=new Set((s.contained||[]).map(c=>c.ip));
   const esc=t=>String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
   let svg='<svg viewBox="0 0 '+W+' '+H+'" xmlns="http://www.w3.org/2000/svg">';
   nodes.forEach(n=>{const lv=n.d.level||"",active=(n.d.lookups||0)>0;svg+='<line class="edge '+lv+(active?" flow":"")+'" x1="'+cx+'" y1="'+cy+'" x2="'+n.x.toFixed(1)+'" y2="'+n.y.toFixed(1)+'"/>';});
-  labels.forEach(l=>{svg+='<text class="glabel" x="'+l.x.toFixed(1)+'" y="'+l.y.toFixed(1)+'">'+esc(l.k)+'</text>';});
+  labels.forEach(l=>{svg+='<text class="glabel" style="text-anchor:'+l.anchor+'" dominant-baseline="middle" x="'+l.x.toFixed(1)+'" y="'+l.y.toFixed(1)+'">'+esc(l.k)+'</text>';});
   svg+='<g class="gw"><circle class="halo" cx="'+cx+'" cy="'+cy+'"/><rect x="'+(cx-48)+'" y="'+(cy-25)+'" width="96" height="50" rx="11"/><text x="'+cx+'" y="'+(cy-2)+'">Gateway</text><text x="'+cx+'" y="'+(cy+15)+'" font-size="10" opacity=".85">'+esc(gw)+'</text></g>';
   nodes.forEach(n=>{
     const lv=n.d.level||"",cut=conSet.has(n.d.ip);
