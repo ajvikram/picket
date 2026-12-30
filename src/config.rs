@@ -78,6 +78,38 @@ pub struct Config {
     /// action, so picket never arms it unless this turns it on.
     #[serde(default)]
     pub contain: Contain,
+    /// Proactive sweep: re-probe known devices, flag drift and known-vulnerable
+    /// service banners. Off by default.
+    #[serde(default)]
+    pub hunt: Hunt,
+}
+
+/// Settings for the proactive hunt sweep.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Hunt {
+    /// Must be true for the sweep to run. Default false.
+    #[serde(default)]
+    pub enabled: bool,
+    /// How often to sweep, in minutes. Default 60.
+    #[serde(default = "default_sweep")]
+    pub sweep_minutes: u64,
+    /// Ports to probe on each device for drift and banners.
+    #[serde(default = "default_hunt_ports")]
+    pub ports: Vec<u16>,
+}
+
+impl Default for Hunt {
+    fn default() -> Self {
+        Hunt { enabled: false, sweep_minutes: default_sweep(), ports: default_hunt_ports() }
+    }
+}
+
+fn default_sweep() -> u64 {
+    60
+}
+
+fn default_hunt_ports() -> Vec<u16> {
+    vec![21, 22, 23, 25, 80, 443, 2323, 5555, 8080, 8443]
 }
 
 /// Settings for ARP-isolation containment (Linux only, needs CAP_NET_RAW).
@@ -189,6 +221,7 @@ impl Default for Config {
             digest_hours: None,
             policy: Policy::default(),
             contain: Contain::default(),
+            hunt: Hunt::default(),
         }
     }
 }

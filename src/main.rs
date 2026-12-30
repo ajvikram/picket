@@ -7,6 +7,7 @@ mod dns;
 mod dnsserver;
 mod engine;
 mod honeypot;
+mod hunt;
 mod llm;
 mod model;
 mod notify;
@@ -32,6 +33,7 @@ async fn main() -> anyhow::Result<()> {
     if cfg.arp_watch {
         arp::spawn(tx.clone());
     }
+    hunt::spawn(cfg.hunt.clone(), shared.clone(), tx.clone());
     if let Some(log) = cfg.dns_log.clone() {
         dns::spawn(log, tx.clone());
     }

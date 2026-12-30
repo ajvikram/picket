@@ -34,6 +34,10 @@ pub enum EventKind {
     CameraRisk,
     /// The ARP cache shows a sign of spoofing (a MAC claiming an address).
     ArpSpoof,
+    /// A sweep found a device's open ports or service banner changed.
+    Drift,
+    /// A sweep matched a device's service banner to a known-vulnerable fingerprint.
+    Vuln,
 }
 
 /// A grounded conclusion a detector drew from one or more events. The optional

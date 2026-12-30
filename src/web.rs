@@ -450,6 +450,25 @@ body[data-state=look]{--accent:var(--look)}body[data-state=fix]{--accent:var(--f
 .logrow .dot{width:.5rem;height:.5rem;border-radius:50%;background:var(--soft);flex:none}
 .logrow.executed .dot{background:var(--ok)}.logrow.failed .dot{background:var(--act)}
 .cardfoot{margin-top:.6rem;display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+/* --- motion & interactivity --- */
+.pill::before{animation:breathe 2.4s ease-in-out infinite}
+@keyframes breathe{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.8)}}
+.card{animation:cardin .26s ease both}
+@keyframes cardin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+section:not([hidden]){animation:fadein .22s ease both}
+@keyframes fadein{from{opacity:0}to{opacity:1}}
+.chip.contained{animation:pulsered 1.8s ease-in-out infinite}
+@keyframes pulsered{0%,100%{box-shadow:inset 0 0 0 1px #ffffff1a}50%{box-shadow:0 0 9px 0 color-mix(in srgb,var(--act) 65%,transparent)}}
+.inbox{border-color:color-mix(in srgb,#5b8cff 45%,transparent);animation:glow 3s ease-in-out infinite}
+.inbox h2{color:#5b8cff}
+@keyframes glow{0%,100%{box-shadow:0 0 0 0 transparent}50%{box-shadow:0 0 16px -3px color-mix(in srgb,#5b8cff 45%,transparent)}}
+.tile b{transition:color .2s}
+.tinybtn,.approve,.deny,.blockbtn,.dial button,.tabs button{transition:background .18s,color .18s,border-color .18s,transform .08s}
+.tinybtn:active,.approve:active,.deny:active,.blockbtn:active,.dial button:active{transform:scale(.95)}
+.dev{transition:background .15s}
+.dev:hover{background:color-mix(in srgb,var(--panel) 55%,transparent)}
+.ask{transition:opacity .2s}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <g id="i-tv" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="1.5"/><path d="M8 20.5h8"/></g>
@@ -660,11 +679,19 @@ function header(s){
   for(const b of document.querySelectorAll("#dial button"))b.classList.toggle("on",b.dataset.mode===auto);
 }
 
+const numCache={};
+function countUp(node,to,key){
+  const from=numCache[key];numCache[key]=to;
+  if(from==null||from===to||Math.abs(to-from)>100000){node.textContent=to;return;}
+  const start=performance.now(),dur=600;
+  function step(t){const k=Math.min(1,(t-start)/dur);const v=Math.round(from+(to-from)*(1-Math.pow(1-k,3)));node.textContent=v;if(k<1)requestAnimationFrame(step);}
+  requestAnimationFrame(step);
+}
 function overview(s){
   const o=document.getElementById("overview");o.textContent="";
   o.append(house(s.devices));
   const act=s.findings.filter(f=>f.level==="act").length,fix=s.findings.filter(f=>f.level==="fix").length;
-  const tiles=el("div","tiles");const tile=(cls,n,label)=>{const d=el("div","tile "+cls);d.append(Object.assign(el("b"),{textContent:n}),el("span",null,label));return d;};
+  const tiles=el("div","tiles");const tile=(cls,n,label)=>{const d=el("div","tile "+cls);const b=el("b");d.append(b,el("span",null,label));countUp(b,n,label);return d;};
   tiles.append(tile("",s.devices.length,"devices"),tile("",s.dns?s.dns.total:0,"DNS lookups"),tile(act?"act":"",act,"need you now"),tile(fix?"fix":"",fix,"to fix"));
   o.append(tiles);
   const traps=el("div","traps");(s.traps||[]).forEach(p=>{const x=el("span","trap");x.append(el("i"),document.createTextNode("decoy on port "+p));traps.append(x);});

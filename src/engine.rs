@@ -192,7 +192,7 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config, board: Sh
                     }
                 }
             }
-            EventKind::HoneypotHit | EventKind::CameraRisk | EventKind::ArpSpoof => {}
+            EventKind::HoneypotHit | EventKind::CameraRisk | EventKind::ArpSpoof | EventKind::Drift | EventKind::Vuln => {}
         }
 
         // A finding, unless the event is this host's own traffic.

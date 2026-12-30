@@ -32,6 +32,8 @@ impl Detector {
             EventKind::DnsQuery => self.on_dns(ev),
             EventKind::CameraRisk => Some(camera_finding(ev)),
             EventKind::ArpSpoof => Some(arp_finding(ev)),
+            EventKind::Drift => Some(drift_finding(ev)),
+            EventKind::Vuln => Some(vuln_finding(ev)),
             EventKind::DeviceSeen => None,
         }
     }
@@ -207,6 +209,29 @@ fn arp_finding(ev: &Event) -> Finding {
         ],
     )
     .advise("Treat it as a possible man-in-the-middle. Restart your router and unplug suspect devices one at a time to find it.")
+}
+
+/// A sweep saw a device's open ports or service change since last time: worth a
+/// look, because a device that was not serving before suddenly is.
+fn drift_finding(ev: &Event) -> Finding {
+    Finding::new(
+        Level::Look,
+        format!("{} changed what it is running", ev.src),
+        ev.src.clone(),
+        vec![ev.detail.clone()],
+    )
+    .advise("If you did not change this device, find out why a new service appeared on it.")
+}
+
+/// A sweep matched a device's banner to a known-vulnerable fingerprint.
+fn vuln_finding(ev: &Event) -> Finding {
+    Finding::new(
+        Level::Fix,
+        format!("{} runs software with known flaws", ev.src),
+        ev.src.clone(),
+        vec![ev.detail.clone()],
+    )
+    .advise("Update this device's firmware or software. If there is no update, keep it off the internet.")
 }
 
 #[cfg(test)]
