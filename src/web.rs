@@ -600,13 +600,13 @@ section:not([hidden]){animation:fadein .22s ease both}
 .ddest b{color:var(--ink);font-weight:600;word-break:break-all}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
-<g id="i-tv" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="1.5"/><path d="M8 20.5h8"/></g>
-<g id="i-camera" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5 16 5l2 6.5-12 3.6z"/><path d="M9 14.4V18H4.5M18.5 7l2 .5"/></g>
-<g id="i-computer" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="5" width="15" height="10" rx="1.5"/><path d="M2.5 19h19"/></g>
-<g id="i-plug" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></g>
-<g id="i-wifi" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10a12 12 0 0 1 17 0M6.8 13.4a7.4 7.4 0 0 1 10.4 0M10 16.7a3 3 0 0 1 4 0M12 19.5h.01"/></g>
-<g id="i-phone" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18.5h2"/></g>
-<g id="i-speaker" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="2.5"/><circle cx="12" cy="14" r="3.2"/><path d="M12 7h.01"/></g>
+<g id="i-tv" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="11.5" rx="1.6"/><path d="M12 16v2.6"/><path d="M8 20.6h8"/></g>
+<g id="i-camera" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 15a7 7 0 0 1 14 0"/><path d="M4 15h16"/><circle cx="12" cy="12.4" r="1.7"/></g>
+<g id="i-computer" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5.6h12v8.4H6z"/><path d="M3.8 17.4h16.4l-1.4-3.4H5.2z"/></g>
+<g id="i-plug" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.3 11.2 12 4.5l7.7 6.7"/><path d="M6.5 9.9V19.5h11V9.9"/><circle cx="12" cy="14.6" r="1.8"/></g>
+<g id="i-wifi" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="11" width="17" height="7" rx="1.8"/><path d="M7.6 11 6.1 7.2M11 11l1.5-3.8"/><circle cx="7" cy="14.6" r=".8"/><path d="M11.5 14.6h6"/></g>
+<g id="i-phone" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.6" width="10" height="18.8" rx="2.4"/><path d="M10.3 5.2h3.4"/><path d="M10.6 18.6h2.8"/></g>
+<g id="i-speaker" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="3" width="11" height="18" rx="3"/><circle cx="12" cy="14.3" r="3.1"/><circle cx="12" cy="6.9" r=".95"/></g>
 <g id="i-printer" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9V3.5h10V9M7 17H4V9h16v8h-3"/><path d="M7 14h10v6.5H7z"/></g>
 <g id="i-unknown" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3.2"/><circle cx="12" cy="12" r="2.4"/><path d="M12 4v2M12 18v2M4 12h2M18 12h2"/></g>
 </defs></svg>
