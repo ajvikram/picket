@@ -10,6 +10,7 @@ mod honeypot;
 mod hunt;
 mod llm;
 mod model;
+mod mqtt;
 mod notify;
 mod reconcile;
 mod redteam;
@@ -110,6 +111,14 @@ async fn main() -> anyhow::Result<()> {
     let board = reconcile::new_board(cfg.policy.autonomy);
     let contain = contain::init(cfg.contain.clone(), cfg.ignore.clone());
     let exercise = redteam::shared();
+    mqtt::spawn(cfg.mqtt.clone(), mqtt::Handles {
+        shared: shared.clone(),
+        board: board.clone(),
+        contain: contain.clone(),
+        exercise: exercise.clone(),
+        user_block: web_block.clone(),
+        country_block: web_country.clone(),
+    });
     contain::boot_recover(&contain).await;
     tokio::spawn(contain::run(contain.clone()));
     let engine = tokio::spawn(engine::run(rx, shared.clone(), cfg.clone(), board.clone(), web_block.clone(), macs.clone()));

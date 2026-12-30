@@ -82,6 +82,54 @@ pub struct Config {
     /// service banners. Off by default.
     #[serde(default)]
     pub hunt: Hunt,
+    /// Publish state to an MQTT broker (for Home Assistant) and, optionally,
+    /// accept commands back. Off by default.
+    #[serde(default)]
+    pub mqtt: Mqtt,
+}
+
+/// MQTT bridge settings. Publishes picket's state for Home Assistant's MQTT
+/// discovery; command handling is opt-in because a command can cut a device off.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Mqtt {
+    #[serde(default)]
+    pub enabled: bool,
+    /// The broker, host:port (e.g. "192.168.86.10:1883").
+    #[serde(default)]
+    pub broker: Option<String>,
+    #[serde(default = "default_base_topic")]
+    pub base_topic: String,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default = "default_mqtt_interval")]
+    pub interval_secs: u64,
+    /// Accept contain/release/block/drill commands over MQTT. Off by default.
+    #[serde(default)]
+    pub accept_commands: bool,
+}
+
+impl Default for Mqtt {
+    fn default() -> Self {
+        Mqtt {
+            enabled: false,
+            broker: None,
+            base_topic: default_base_topic(),
+            username: None,
+            password: None,
+            interval_secs: default_mqtt_interval(),
+            accept_commands: false,
+        }
+    }
+}
+
+fn default_base_topic() -> String {
+    "picket".into()
+}
+
+fn default_mqtt_interval() -> u64 {
+    30
 }
 
 /// Settings for the proactive hunt sweep.
@@ -227,6 +275,7 @@ impl Default for Config {
             policy: Policy::default(),
             contain: Contain::default(),
             hunt: Hunt::default(),
+            mqtt: Mqtt::default(),
         }
     }
 }
