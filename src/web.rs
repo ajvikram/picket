@@ -1,7 +1,8 @@
 use crate::config::Action;
 use crate::dnsserver::UserBlock;
 use crate::engine::Shared;
-use crate::model::{Finding, Level};
+use crate::model::{Autonomy, Finding, Level};
+use crate::reconcile::{self, SharedBoard};
 use axum::extract::{Query, State as AxState};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
@@ -15,13 +16,15 @@ struct Ctx {
     key: String,
     action: Option<Action>,
     blocks: Option<UserBlock>,
+    board: SharedBoard,
 }
 
 /// Serves the homeowner dashboard and a JSON view of the current state. The data
 /// endpoint requires the secret key, so the page is safe to reach over the
 /// network; the page carries the key as ?k=KEY. `blocks` is the hand-picked
 /// block set, present only when the DNS forwarder is running.
-pub async fn serve(bind: &str, shared: Shared, key: String, action: Option<Action>, blocks: Option<UserBlock>) -> anyhow::Result<()> {
+#[allow(clippy::too_many_arguments)]
+pub async fn serve(bind: &str, shared: Shared, key: String, action: Option<Action>, blocks: Option<UserBlock>, board: SharedBoard) -> anyhow::Result<()> {
     let app = Router::new()
         .route("/", get(index))
         .route("/state", get(state))
@@ -29,7 +32,12 @@ pub async fn serve(bind: &str, shared: Shared, key: String, action: Option<Actio
         .route("/blocks", get(blocks_list))
         .route("/blockdomain", post(block_domain))
         .route("/block", post(block))
-        .with_state(Ctx { shared, key, action, blocks });
+        .route("/autonomy", post(set_autonomy))
+        .route("/approve", post(approve))
+        .route("/deny", post(deny))
+        .route("/undo", post(undo))
+        .route("/resolve", post(resolve))
+        .with_state(Ctx { shared, key, action, blocks, board });
     let listener = tokio::net::TcpListener::bind(bind).await?;
     axum::serve(listener, app).await?;
     Ok(())
@@ -147,6 +155,87 @@ async fn block(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(q): Query<B
     }
 }
 
+/// Returns the key from the header, or None; the shared check for the agent
+/// endpoints.
+fn authed<'a>(ctx: &'a Ctx, headers: &'a HeaderMap) -> bool {
+    let given = headers.get("x-picket-key").and_then(|v| v.to_str().ok());
+    ctx.key.is_empty() || given == Some(ctx.key.as_str())
+}
+
+#[derive(Deserialize)]
+struct AutonomyReq {
+    mode: String,
+}
+
+/// Sets how much the defender agent may do on its own: observe, suggest, or auto.
+async fn set_autonomy(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(r): Query<AutonomyReq>) -> Response {
+    if !authed(&ctx, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let mode = match r.mode.as_str() {
+        "observe" => Autonomy::Observe,
+        "suggest" => Autonomy::Suggest,
+        "auto" => Autonomy::Auto,
+        _ => return (StatusCode::BAD_REQUEST, "mode must be observe, suggest or auto").into_response(),
+    };
+    reconcile::set_autonomy(&ctx.board, mode).await;
+    (StatusCode::OK, "ok").into_response()
+}
+
+#[derive(Deserialize)]
+struct ActionReq {
+    id: u64,
+}
+
+/// Approves a proposed action from the inbox and carries it out.
+async fn approve(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(r): Query<ActionReq>) -> Response {
+    if !authed(&ctx, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match reconcile::approve(&ctx.board, r.id, &ctx.blocks).await {
+        Ok(()) => (StatusCode::OK, "approved").into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
+/// Rejects a proposed action.
+async fn deny(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(r): Query<ActionReq>) -> Response {
+    if !authed(&ctx, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match reconcile::deny(&ctx.board, r.id).await {
+        Ok(()) => (StatusCode::OK, "denied").into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
+/// Reverses an action the agent already carried out.
+async fn undo(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(r): Query<ActionReq>) -> Response {
+    if !authed(&ctx, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match reconcile::undo(&ctx.board, r.id, &ctx.blocks).await {
+        Ok(()) => (StatusCode::OK, "undone").into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ResolveReq {
+    key: String,
+}
+
+/// Marks an incident resolved, so a handled problem leaves the active list.
+async fn resolve(AxState(ctx): AxState<Ctx>, headers: HeaderMap, Query(r): Query<ResolveReq>) -> Response {
+    if !authed(&ctx, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match reconcile::resolve(&ctx.board, &r.key).await {
+        Ok(()) => (StatusCode::OK, "resolved").into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
 async fn index() -> Html<&'static str> {
     Html(PAGE)
 }
@@ -156,7 +245,18 @@ async fn state(AxState(ctx): AxState<Ctx>, headers: HeaderMap) -> Response {
     if !ctx.key.is_empty() && given != Some(ctx.key.as_str()) {
         return (StatusCode::UNAUTHORIZED, "bad or missing key").into_response();
     }
-    Json(ctx.shared.read().await.clone()).into_response()
+    // The device and traffic views come from the published snapshot, but the
+    // agent's own state (incidents, approvals, autonomy) is read live from the
+    // board, so a change the user just made shows at once, not on the next event.
+    let mut st = ctx.shared.read().await.clone();
+    {
+        let b = ctx.board.read().await;
+        st.findings = b.findings();
+        st.incidents = b.incidents.clone();
+        st.pending = b.pending();
+        st.autonomy = b.autonomy;
+    }
+    Json(st).into_response()
 }
 
 const PAGE: &str = r##"<!doctype html>
@@ -279,6 +379,30 @@ body[data-state=look]{--accent:var(--look)}body[data-state=fix]{--accent:var(--f
 .tinybtn:disabled{opacity:.5;cursor:default}
 .dombar .tinybtn{align-self:center}
 .blockbtn{margin-top:.6rem;background:var(--act);color:#fff;border:0;border-radius:.6rem;padding:.4rem .9rem;font:inherit;font-weight:600;cursor:pointer;min-height:38px}.blockbtn:disabled{opacity:.6}
+.dial{display:flex;align-items:center;gap:.25rem;margin-left:1.1rem}
+.dial .dlbl{color:var(--soft);font-size:.78rem;margin-right:.15rem}
+.dial button{background:var(--raise);color:var(--soft);border:1px solid var(--line);padding:.28rem .6rem;font:inherit;font-size:.8rem;font-weight:600;cursor:pointer;min-height:30px}
+.dial button:first-of-type{border-radius:.5rem 0 0 .5rem}
+.dial button:last-of-type{border-radius:0 .5rem .5rem 0}
+.dial button+button{border-left:0}
+.dial button.on{background:#5b8cff;color:#fff;border-color:#5b8cff}
+.chip{display:inline-block;font-size:.66rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;padding:.12rem .45rem;border-radius:.4rem;vertical-align:middle;margin-left:.5rem;border:1px solid var(--line);color:var(--soft)}
+.chip.open{color:var(--fix);border-color:color-mix(in srgb,var(--fix) 45%,transparent)}
+.chip.contained{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,transparent)}
+.chip.resolved{color:var(--soft)}
+.inbox{background:var(--panel);border:1px solid color-mix(in srgb,var(--accent) 45%,transparent);border-radius:12px;padding:14px 16px;margin-bottom:16px}
+.inbox h2{margin:0 0 .5rem;font-size:.95rem;color:var(--accent)}
+.ask{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;padding:.55rem 0;border-top:1px solid var(--line)}
+.ask:first-of-type{border-top:0}
+.ask .why{flex:1;min-width:200px;font-size:.9rem;color:var(--ink)}
+.approve{background:var(--ok);color:#06231a;border:0;border-radius:.5rem;padding:.35rem .85rem;font:inherit;font-weight:700;cursor:pointer;min-height:34px}
+.deny{background:var(--raise);color:var(--soft);border:1px solid var(--line);border-radius:.5rem;padding:.35rem .8rem;font:inherit;font-weight:600;cursor:pointer;min-height:34px}
+.approve:disabled,.deny:disabled{opacity:.5;cursor:default}
+.log{margin:.6rem 0 0;padding:.55rem 0 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:.35rem}
+.logrow{display:flex;align-items:center;gap:.5rem;font-size:.84rem;color:var(--soft);flex-wrap:wrap}
+.logrow .dot{width:.5rem;height:.5rem;border-radius:50%;background:var(--soft);flex:none}
+.logrow.executed .dot{background:var(--ok)}.logrow.failed .dot{background:var(--act)}
+.cardfoot{margin-top:.6rem;display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <g id="i-tv" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="1.5"/><path d="M8 20.5h8"/></g>
@@ -313,6 +437,12 @@ body[data-state=look]{--accent:var(--look)}body[data-state=fix]{--accent:var(--f
       <span><i style="background:var(--fix)"></i>fix</span>
       <span><i style="background:var(--act)"></i>open to anyone</span>
     </div>
+    <div class="dial" id="dial">
+      <span class="dlbl">Agent</span>
+      <button type="button" data-mode="observe">Observe</button>
+      <button type="button" data-mode="suggest">Suggest</button>
+      <button type="button" data-mode="auto">Auto</button>
+    </div>
   </div>
   <section id="overview"></section>
   <section id="devices" hidden></section>
@@ -338,6 +468,8 @@ async function loadBlocks(){
     blockState={active:!!r.active,set:new Set((r.domains||[]).map(d=>d.toLowerCase()))};}
   catch(e){}
 }
+async function post(url){try{const r=await fetch(url,{method:"POST",headers:{"X-Picket-Key":key}});return r.ok;}catch(e){return false;}}
+for(const b of document.querySelectorAll("#dial button"))b.addEventListener("click",async()=>{await post("/autonomy?mode="+b.dataset.mode);tick();});
 // A Block / Unblock button for one domain, reflecting the live block set. Null
 // when blocking is off or there is no domain to act on.
 function blockCtl(domain){
@@ -475,7 +607,10 @@ function header(s){
   else{t.textContent=s.findings.length+(s.findings.length===1?" thing to look at":" things to look at");sub.textContent="See the Threats tab.";}
   document.getElementById("n-dev").textContent=s.devices.length?" "+s.devices.length:"";
   document.getElementById("n-dns").textContent=(s.dns&&s.dns.total)?" "+s.dns.total:"";
-  document.getElementById("n-thr").textContent=s.findings.length?" "+s.findings.length:"";
+  const np=(s.pending||[]).length,openc=(s.incidents||[]).filter(i=>i.status!=="resolved").length;
+  document.getElementById("n-thr").textContent=np?" "+np:(openc?" "+openc:"");
+  const auto=s.autonomy||"suggest";
+  for(const b of document.querySelectorAll("#dial button"))b.classList.toggle("on",b.dataset.mode===auto);
 }
 
 function overview(s){
@@ -539,13 +674,53 @@ function traffic(s){
   t.append(feed);
 }
 
+function chip(st){const c=el("span","chip "+st);c.textContent=st;return c;}
+const akLabel={dns_block:"Block",egress_cut:"Cut off",quarantine:"Quarantine",notify:"Alert",command:"Run"};
+function actionRow(a){
+  const r=el("div","logrow "+a.status);r.append(el("span","dot"));
+  let txt=(akLabel[a.kind]||a.kind)+" "+a.target+" — "+a.status.replace(/_/g," ");
+  if(a.result&&a.status==="failed")txt+=": "+a.result;
+  r.append(el("span",null,txt));
+  if(a.status==="executed"){const u=el("button","deny");u.type="button";u.textContent="Undo";u.addEventListener("click",async()=>{u.disabled=true;await post("/undo?id="+a.id);tick();});r.append(u);}
+  return r;
+}
 function threats(s){
   const t=document.getElementById("threats");t.textContent="";
-  if(!s.findings.length){const e=el("div","empty");e.append(Object.assign(el("b"),{textContent:"No threats. "}),document.createTextNode("Nothing has touched a decoy or opened a risky door."));t.append(e);t.append(watchNote());return;}
-  [...s.findings].sort((a,b)=>(b.ts||0)-(a.ts||0)).forEach(f=>{const c=el("div","card "+f.level);c.append(el("div","lvl",words[f.level]),el("h3",null,f.title));if(f.explain)c.append(el("div","ex",f.explain));const ev=el("div","ev");(f.evidence||[]).forEach(e=>ev.append(el("div",null,"• "+e)));c.append(ev);
+  const pending=s.pending||[];
+  const incs=(s.incidents||[]).filter(i=>i.status!=="resolved");
+  if(!pending.length&&!incs.length){const e=el("div","empty");e.append(Object.assign(el("b"),{textContent:"All clear. "}),document.createTextNode("No open incidents. The agent is watching and will act under the autonomy you set above."));t.append(e);t.append(watchNote());return;}
+  if(pending.length){
+    const box=el("div","inbox");
+    box.append(Object.assign(el("h2"),{textContent:"Needs your approval ("+pending.length+")"}));
+    pending.forEach(a=>{
+      const row=el("div","ask");row.append(el("div","why",a.reason));
+      const ok=el("button","approve");ok.type="button";ok.textContent="Approve";
+      const no=el("button","deny");no.type="button";no.textContent="Dismiss";
+      ok.addEventListener("click",async()=>{ok.disabled=no.disabled=true;await post("/approve?id="+a.id);tick();});
+      no.addEventListener("click",async()=>{ok.disabled=no.disabled=true;await post("/deny?id="+a.id);tick();});
+      row.append(ok,no);box.append(row);
+    });
+    t.append(box);
+  }
+  incs.sort((a,b)=>((rank[b.level]??0)-(rank[a.level]??0))||((b.updated||0)-(a.updated||0)));
+  incs.forEach(i=>{
+    const f=(i.findings&&i.findings[0])||{};
+    const c=el("div","card "+i.level);
+    const head=el("div");head.append(el("span","lvl",words[i.level]||""),chip(i.status));c.append(head);
+    c.append(el("h3",null,i.title));
+    if(i.count>1)c.append(el("div","sub","Seen "+i.count+" times"));
+    if(f.explain)c.append(el("div","ex",f.explain));
+    const ev=el("div","ev");(f.evidence||[]).forEach(e=>ev.append(el("div",null,"• "+e)));c.append(ev);
     if(f.advice)c.append(el("div","advice",f.advice));
-    const ctl=blockCtl(f.domain);if(ctl)c.append(ctl);
-    t.append(c);});
+    const acts=(i.actions||[]).filter(a=>a.status!=="proposed");
+    if(acts.length){const log=el("div","log");acts.forEach(a=>log.append(actionRow(a)));c.append(log);}
+    const foot=el("div","cardfoot");
+    const ctl=blockCtl(f.domain);if(ctl)foot.append(ctl);
+    const res=el("button","deny");res.type="button";res.textContent="Mark resolved";
+    res.addEventListener("click",async()=>{res.disabled=true;await post("/resolve?key="+encodeURIComponent(i.key));tick();});
+    foot.append(res);c.append(foot);
+    t.append(c);
+  });
   t.append(watchNote());
 }
 function watchNote(){const w=el("div","note");w.append(Object.assign(el("b"),{textContent:"Picket watches for: "}),document.createTextNode("decoy touches, port scans, risky ports, camera flaws, watched and auto-generated (C2) domains, DNS tunneling, and ARP spoofing."));return w;}
@@ -564,14 +739,14 @@ function secSig(tab,s){
     case"overview":return s.devices.length+"|"+JSON.stringify(s.findings.map(f=>[f.level,f.title,f.device]))+"|"+(dns.total||0)+"/"+(dns.blocked||0)+"|"+(s.traps||[]).join(",")+"|"+(s.since||0);
     case"devices":return JSON.stringify(s.devices)+"|"+JSON.stringify(s.findings.map(f=>[f.device,f.level]));
     case"traffic":return JSON.stringify(dns)+"|"+s.home+"|"+blockSig();
-    case"threats":return JSON.stringify(s.findings)+"|"+blockSig();
+    case"threats":return JSON.stringify(s.incidents)+"|"+JSON.stringify(s.pending)+"|"+(s.autonomy||"")+"|"+blockSig();
     default:return"";
   }
 }
 // Repaints the header (cheap, always) and ONLY the active tab, and only when its
 // signature changed. force=true (tab switch, block toggle) repaints regardless.
 function paint(s,force){
-  const hsig=(s.findings.map(f=>f.level).join(",")||"-")+"|"+s.devices.length+"|"+((s.dns&&s.dns.total)||0)+"|"+s.findings.length;
+  const hsig=(s.findings.map(f=>f.level).join(",")||"-")+"|"+s.devices.length+"|"+((s.dns&&s.dns.total)||0)+"|"+s.findings.length+"|"+((s.pending||[]).length)+"|"+(s.autonomy||"");
   if(force||sig.h!==hsig){header(s);sig.h=hsig;}
   const fn={overview,devices,traffic,threats}[curTab];
   if(fn){const ts=secSig(curTab,s);if(force||sig[curTab]!==ts){fn(s);sig[curTab]=ts;}}

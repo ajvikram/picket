@@ -1,4 +1,4 @@
-use crate::model::Level;
+use crate::model::{Autonomy, Level};
 use serde::Deserialize;
 use std::path::Path;
 
@@ -70,6 +70,18 @@ pub struct Config {
     /// Send a summary to the webhook every this-many hours (needs [notify]).
     #[serde(default)]
     pub digest_hours: Option<u64>,
+    /// The desired state the agent reconciles toward: how much it may act on its
+    /// own, and which destinations are allowed. Missing means the defaults.
+    #[serde(default)]
+    pub policy: Policy,
+}
+
+/// The desired state the defender agent reconciles the network toward: how much
+/// it may act on its own, and which destination countries are allowed or denied.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Policy {
+    #[serde(default)]
+    pub autonomy: Autonomy,
 }
 
 fn default_true() -> bool {
@@ -150,6 +162,7 @@ impl Default for Config {
             geoip_db: None,
             ignore: Vec::new(),
             digest_hours: None,
+            policy: Policy::default(),
         }
     }
 }

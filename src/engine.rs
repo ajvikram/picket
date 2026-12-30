@@ -1,6 +1,8 @@
 use crate::config::Config;
 use crate::detect::Detector;
-use crate::model::{Event, EventKind, Finding, Level};
+use crate::model::{AgentAction, Autonomy, Event, EventKind, Finding, Incident, Level};
+use crate::reconcile::{self, SharedBoard};
+use crate::dnsserver::UserBlock;
 use crate::{llm, notify};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -16,6 +18,12 @@ const TOP_DOMAINS: usize = 8;
 #[derive(Default, Clone, Serialize)]
 pub struct State {
     pub findings: Vec<Finding>,
+    /// Tracked problems with their lifecycle and the agent's responses.
+    pub incidents: Vec<Incident>,
+    /// Proposed actions awaiting the user: the approvals inbox.
+    pub pending: Vec<AgentAction>,
+    /// How much the agent may act on its own.
+    pub autonomy: Autonomy,
     pub devices: Vec<DeviceView>,
     pub dns: DnsView,
     pub traps: Vec<u16>,
@@ -86,7 +94,7 @@ struct Dev {
 
 /// The one place that turns events into the dashboard. Detectors decide
 /// findings; the inventory and traffic views are accumulated from the events.
-pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
+pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config, board: SharedBoard, user_block: Option<UserBlock>) {
     let mut detector = Detector::new(cfg.dns_watch.clone());
     let local: HashSet<String> = ["127.0.0.1".to_string(), "::1".to_string()]
         .into_iter()
@@ -108,7 +116,8 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
     let mut dns_log = if cfg.dns_history { DnsLog::open() } else { None };
     let threats: Vec<String> = cfg.dns_block.iter().map(|d| d.trim().to_lowercase()).filter(|d| !d.is_empty()).collect();
     let mut threat_seen: HashSet<String> = HashSet::new();
-    let mut findings: Vec<Finding> = Vec::new();
+    // Gates the one-time enrichment (LLM explanation) and the alert/command seam
+    // so a repeat detection does not re-run them; the board itself dedups cards.
     let mut fseen: HashSet<String> = HashSet::new();
 
     while let Some(ev) = rx.recv().await {
@@ -186,7 +195,7 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
         let mut added = false;
         if !local.contains(&ev.src) {
             if let Some(mut f) = detector.on(&ev) {
-                if fseen.insert(format!("{}|{}", f.title, f.device)) {
+                if fseen.insert(f.signature()) {
                     if let Some(llm) = &cfg.llm {
                         match llm::explain(llm, &f).await {
                             Ok(t) => f.explain = Some(t),
@@ -194,21 +203,27 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config) {
                         }
                     }
                     enforce(&cfg, &f).await;
-                    findings.push(f);
+                }
+                if reconcile::ingest(&board, f, &user_block).await {
                     added = true;
                 }
             }
         }
 
         if let Some(f) = new_finding {
-            if fseen.insert(format!("{}|{}", f.title, f.device)) {
+            if fseen.insert(f.signature()) {
                 enforce(&cfg, &f).await;
-                findings.push(f);
+            }
+            if reconcile::ingest(&board, f, &user_block).await {
                 added = true;
             }
         }
 
-        publish(&shared, &devices, &counts, &per_dev, &recent, total, blocked, &countries, &country_domains, &fresh, &findings).await;
+        let (findings, incidents, pending, autonomy) = {
+            let b = board.read().await;
+            (b.findings(), b.incidents.clone(), b.pending(), b.autonomy)
+        };
+        publish(&shared, &devices, &counts, &per_dev, &recent, total, blocked, &countries, &country_domains, &fresh, &findings, incidents, pending, autonomy).await;
         if added {
             save(&findings);
         }
@@ -235,7 +250,7 @@ async fn enforce(cfg: &Config, f: &Finding) {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &HashMap<String, u64>, per_dev: &HashMap<String, HashMap<String, u64>>, recent: &VecDeque<DnsLine>, total: u64, blocked: u64, countries: &HashMap<String, u64>, country_domains: &HashMap<String, HashMap<String, u64>>, fresh: &HashSet<String>, findings: &[Finding]) {
+async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &HashMap<String, u64>, per_dev: &HashMap<String, HashMap<String, u64>>, recent: &VecDeque<DnsLine>, total: u64, blocked: u64, countries: &HashMap<String, u64>, country_domains: &HashMap<String, HashMap<String, u64>>, fresh: &HashSet<String>, findings: &[Finding], incidents: Vec<Incident>, pending: Vec<AgentAction>, autonomy: Autonomy) {
     let mut worst: HashMap<&str, Level> = HashMap::new();
     for f in findings {
         let e = worst.entry(f.device.as_str()).or_insert(f.level);
@@ -293,6 +308,9 @@ async fn publish(shared: &Shared, devices: &BTreeMap<String, Dev>, counts: &Hash
 
     let mut st = shared.write().await;
     st.findings = findings.to_vec();
+    st.incidents = incidents;
+    st.pending = pending;
+    st.autonomy = autonomy;
     st.devices = device_views;
     st.dns = DnsView { total, blocked, top, countries: geo, recent: recent.iter().take(40).cloned().collect() };
 }

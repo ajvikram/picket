@@ -9,6 +9,7 @@ mod honeypot;
 mod llm;
 mod model;
 mod notify;
+mod reconcile;
 mod scan;
 mod web;
 
@@ -90,7 +91,8 @@ async fn main() -> anyhow::Result<()> {
             }
         });
     }
-    let engine = tokio::spawn(engine::run(rx, shared.clone(), cfg.clone()));
+    let board = reconcile::new_board(cfg.policy.autonomy);
+    let engine = tokio::spawn(engine::run(rx, shared.clone(), cfg.clone(), board.clone(), web_block.clone()));
 
     println!("picket is watching. Open http://{}/?k={key}", cfg.bind);
     if cfg.llm.is_none() {
@@ -98,7 +100,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     tokio::select! {
-        r = web::serve(&cfg.bind, shared.clone(), key, cfg.action.clone(), web_block) => r?,
+        r = web::serve(&cfg.bind, shared.clone(), key, cfg.action.clone(), web_block, board.clone()) => r?,
         _ = tokio::signal::ctrl_c() => println!("\npicket stopping."),
     }
     engine.abort();
