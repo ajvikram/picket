@@ -581,6 +581,7 @@ section:not([hidden]){animation:fadein .22s ease both}
 .gw circle.halo{fill:none;stroke:#5b8cff;opacity:.5;animation:halo 2.8s ease-out infinite}
 @keyframes halo{from{r:30;opacity:.45}to{r:58;opacity:0}}
 .glabel{fill:var(--soft);font-size:10.5px;font-weight:600;text-anchor:middle;text-transform:uppercase;letter-spacing:.04em;opacity:.65}
+.nlabel{fill:var(--soft);font-size:8px;font-weight:500;text-anchor:middle;opacity:.82;font-variant-numeric:tabular-nums}
 /* --- device drawer --- */
 #scrim{position:fixed;inset:0;background:#0007;z-index:40;animation:fadein .2s;pointer-events:none}
 #drawer{position:fixed;top:0;right:0;height:100%;width:min(430px,93vw);background:var(--bg);border-left:1px solid var(--line);z-index:41;padding:22px;overflow-y:auto;box-shadow:-24px 0 60px -24px #000;animation:slidein .26s cubic-bezier(.2,.7,.2,1)}
@@ -1021,7 +1022,7 @@ function topology(s){
       outerR=R;placed+=rowN.length;ring++;
     }
     maxR=Math.max(maxR,outerR);
-    const mid=(a0+a1)/2,lr=outerR+36,ca=Math.cos(mid);
+    const mid=(a0+a1)/2,lr=outerR+56,ca=Math.cos(mid);
     labels.push({k,lx:ca*lr,ly:Math.sin(mid)*lr,anchor:ca>0.34?"start":ca<-0.34?"end":"middle"});
     acc=a1+gap/2;
   });
@@ -1036,7 +1037,9 @@ function topology(s){
   svg+='<g class="gw"><circle class="halo" cx="'+cx+'" cy="'+cy+'"/><rect x="'+(cx-48)+'" y="'+(cy-25)+'" width="96" height="50" rx="11"/><text x="'+cx+'" y="'+(cy-2)+'">Gateway</text><text x="'+cx+'" y="'+(cy+15)+'" font-size="10" opacity=".85">'+esc(gw)+'</text></g>';
   nodes.forEach(n=>{
     const lv=n.d.level||"",cut=conSet.has(n.d.ip);
-    svg+='<g class="node '+lv+(cut?" cut":"")+'" data-ip="'+esc(n.d.ip)+'" transform="translate('+n.x.toFixed(1)+','+n.y.toFixed(1)+')"><circle class="bg" r="15"/><use href="#i-'+iconOf(n.d.kind)+'" x="-8.5" y="-8.5" width="17" height="17"/></g>';
+    let raw=n.d.name?n.d.name.split(".")[0]:(n.d.vendor?n.d.vendor.split(/[\s,]/)[0]:"."+n.d.ip.split(".").pop());
+    const lbl=raw.length>9?raw.slice(0,8)+"\u2026":raw;
+    svg+='<g class="node '+lv+(cut?" cut":"")+'" data-ip="'+esc(n.d.ip)+'" transform="translate('+n.x.toFixed(1)+','+n.y.toFixed(1)+')"><circle class="bg" r="15"/><use href="#i-'+iconOf(n.d.kind)+'" x="-8.5" y="-8.5" width="17" height="17"/><text class="nlabel" y="27">'+esc(lbl)+'</text></g>';
   });
   svg+="</svg>";
   const wrap=el("div","topo");wrap.innerHTML=svg;host.append(wrap);
