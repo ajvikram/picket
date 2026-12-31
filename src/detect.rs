@@ -127,12 +127,44 @@ fn risky_port(ev: &Event) -> Option<Finding> {
     )
 }
 
+/// Registrable domains whose operator we trust not to tunnel data, and which
+/// legitimately use long or random-looking hostnames (cloud, CDN, device
+/// telemetry). A name under one of these skips the tunneling / DGA heuristic:
+/// you cannot smuggle data out through a domain whose nameservers you do not
+/// control, so an oversized label here is a false alarm, not exfiltration.
+const TRUSTED_SUFFIXES: &[&str] = &[
+    "a2z.com",              // Amazon device services
+    "amazonaws.com",        // AWS
+    "cloudfront.net",       // AWS CloudFront CDN
+    "run.app",              // Google Cloud Run
+    "googleusercontent.com", // Google
+    "1e100.net",            // Google infrastructure
+    "googlevideo.com",      // Google / YouTube
+    "akadns.net",           // Akamai
+    "akamaiedge.net",       // Akamai CDN
+    "akamai.net",           // Akamai
+    "apple-dns.net",        // Apple
+    "aaplimg.com",          // Apple
+    "icloud.com",           // Apple
+    "windows.net",          // Azure
+    "azureedge.net",        // Azure CDN
+    "fastly.net",           // Fastly CDN
+];
+
+/// True when `d` is exactly a trusted suffix or a sub-name of one (on a label
+/// boundary, so "evila2z.com" does not match "a2z.com").
+fn under_trusted(d: &str) -> bool {
+    TRUSTED_SUFFIXES.iter().any(|s| {
+        d == *s || (d.len() > s.len() && d.ends_with(s) && d.as_bytes()[d.len() - s.len() - 1] == b'.')
+    })
+}
+
 /// Flags DNS names that look like command-and-control: oversized or deeply
 /// nested names (data smuggled out over DNS), and high-entropy registrable names
 /// (auto-generated domains malware uses to find its controller).
 fn dns_c2(domain: &str) -> Option<(Level, String, Vec<String>, &'static str)> {
     let d = domain.trim_end_matches('.');
-    if d.len() < 8 || d.ends_with(".arpa") {
+    if d.len() < 8 || d.ends_with(".arpa") || under_trusted(d) {
         return None;
     }
     let labels: Vec<&str> = d.split('.').collect();
@@ -247,6 +279,18 @@ mod tests {
         assert!(dns_c2("1.0.0.127.in-addr.arpa").is_none());
         // deeply nested but legitimate cloud name: many labels, none long
         assert!(dns_c2("cell2.stores.us-east-1.prod.mt.paets.advertising.amazon.dev").is_none());
+    }
+
+    #[test]
+    fn allowlists_legit_long_hostnames() {
+        // 63-char hash label under a trusted Amazon domain: was a false positive.
+        let amazon = format!("{}.minerva.devices.a2z.com", "c".repeat(63));
+        assert!(dns_c2(&amazon).is_none());
+        // long label under Google Cloud Run: also a false positive.
+        assert!(dns_c2("antigravity-hub-auto-updater-974169037036.us-central1.run.app").is_none());
+        // a look-alike that is not actually under the trusted domain still fires.
+        let evil = format!("{}.exfil.evila2z.com", "a".repeat(60));
+        assert!(dns_c2(&evil).is_some());
     }
 
     #[test]
