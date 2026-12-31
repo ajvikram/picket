@@ -584,6 +584,14 @@ section:not([hidden]){animation:fadein .22s ease both}
 .nlabel{fill:var(--soft);font-size:8px;font-weight:500;text-anchor:middle;opacity:.82;font-variant-numeric:tabular-nums}
 .node.infra circle.bg{fill:color-mix(in srgb,#5b8cff 14%,var(--raise));stroke-width:2.6}
 .edge.infra{stroke:color-mix(in srgb,var(--soft) 55%,transparent);stroke-width:1.6}
+.chead2{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.chead2 svg{width:18px;height:18px;color:var(--soft);flex:none}
+.cat{font-size:.68rem;text-transform:uppercase;letter-spacing:.05em;color:var(--soft);background:var(--raise);border:1px solid var(--line);border-radius:.4rem;padding:.1rem .45rem}
+.btag{display:inline-flex;align-items:center;gap:.25rem;font-size:.7rem;color:var(--look);margin-left:.4rem;white-space:nowrap}
+.btag svg{width:13px;height:13px}
+.newdevs{display:flex;align-items:center;gap:.55rem;margin:.7rem 0 0;padding:.5rem .75rem;background:var(--raise);border:1px solid var(--line);border-radius:.6rem;font-size:.9rem}
+.newdevs svg{width:18px;height:18px;color:var(--accent);flex:none}
+.newdevs .nn{color:var(--soft);font-size:.82rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* --- device drawer --- */
 #scrim{position:fixed;inset:0;background:#0007;z-index:40;animation:fadein .2s;pointer-events:none}
 #drawer{position:fixed;top:0;right:0;height:100%;width:min(430px,93vw);background:var(--bg);border-left:1px solid var(--line);z-index:41;padding:22px;overflow-y:auto;box-shadow:-24px 0 60px -24px #000;animation:slidein .26s cubic-bezier(.2,.7,.2,1)}
@@ -612,6 +620,10 @@ section:not([hidden]){animation:fadein .22s ease both}
 <g id="i-speaker" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="3" width="11" height="18" rx="3"/><circle cx="12" cy="14.3" r="3.1"/><circle cx="12" cy="6.9" r=".95"/></g>
 <g id="i-printer" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9V3.5h10V9M7 17H4V9h16v8h-3"/><path d="M7 14h10v6.5H7z"/></g>
 <g id="i-unknown" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3.2"/><circle cx="12" cy="12" r="2.4"/><path d="M12 4v2M12 18v2M4 12h2M18 12h2"/></g>
+<g id="i-beacon" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M7.6 7.6a6.4 6.4 0 0 0 0 8.8M16.4 7.6a6.4 6.4 0 0 1 0 8.8M4.8 4.8a10.2 10.2 0 0 0 0 14.4M19.2 4.8a10.2 10.2 0 0 1 0 14.4"/></g>
+<g id="i-globe" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.3 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.3-3.6-8.5S9.6 5.8 12 3.5z"/></g>
+<g id="i-shield" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 19 5.8V11c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V5.8z"/><path d="M12 8.2v4M12 15.3h.01"/></g>
+<g id="i-newdev" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="12" height="9" rx="1.6"/><path d="M6.5 17.5h6"/><path d="M19 14.5v6M16 17.5h6"/></g>
 </defs></svg>
 <div class="wide">
   <header>
@@ -833,6 +845,8 @@ function overview(s){
   const tiles=el("div","tiles");const tile=(cls,n,label)=>{const d=el("div","tile "+cls);const b=el("b");d.append(b,el("span",null,label));countUp(b,n,label);return d;};
   tiles.append(tile("",s.devices.length,"devices"),tile("",s.dns?s.dns.total:0,"DNS lookups"),tile(act?"act":"",act,"need you now"),tile(fix?"fix":"",fix,"to fix"));
   o.append(tiles);
+  const fresh=(s.devices||[]).filter(d=>d.new);
+  if(fresh.length){const nd=el("div","newdevs");nd.append(icon("newdev"),el("b",null,fresh.length+(fresh.length===1?" new device":" new devices")),el("span","nn",fresh.slice(0,6).map(d=>d.name||d.vendor||d.ip).join(", ")));o.append(nd);}
   const traps=el("div","traps");(s.traps||[]).forEach(p=>{const x=el("span","trap");x.append(el("i"),document.createTextNode("decoy on port "+p));traps.append(x);});
   if((s.traps||[]).length){const w=el("span","trap");w.append(document.createTextNode("watching since "+ago(s.since)));traps.append(w);}
   o.append(traps);
@@ -888,7 +902,8 @@ function traffic(s){
   {const gm=geomap(dns);if(gm){t.append(el("h3","sec","Where traffic goes"));t.append(gm);}}
   t.append(el("h3","sec","Most-looked-up domains"));
   const max=Math.max(1,...dns.top.map(x=>x.count));
-  dns.top.forEach(x=>{const b=el("div","dombar");const track=el("div","track");const fill=el("div","fill");fill.style.width=(x.count/max*100)+"%";fill.append(el("div","dom",x.domain));track.append(fill);b.append(track,el("div","c",String(x.count)));const cb=blockCtl(x.domain);if(cb)b.append(cb);t.append(b);});
+  const beaconDoms=new Set((s.findings||[]).filter(f=>/^Possible beacon:/.test(f.title||"")&&f.domain).map(f=>f.domain));
+  dns.top.forEach(x=>{const b=el("div","dombar");const track=el("div","track");const fill=el("div","fill");fill.style.width=(x.count/max*100)+"%";fill.append(el("div","dom",x.domain));track.append(fill);b.append(track,el("div","c",String(x.count)));if(beaconDoms.has(x.domain)){const tg=el("span","btag");tg.append(icon("beacon"),document.createTextNode("beacon"));b.append(tg);}const cb=blockCtl(x.domain);if(cb)b.append(cb);t.append(b);});
   if(dns.countries&&dns.countries.length){
     t.append(el("h3","sec","Destinations by country"));
     t.append(el("div","sub","Tap a country to see which sites your devices reach there."));
@@ -931,6 +946,17 @@ function actionRow(a){
   if(a.status==="executed"){const u=el("button","deny");u.type="button";u.textContent="Undo";u.addEventListener("click",async()=>{u.disabled=true;await post("/undo?id="+a.id);tick();});r.append(u);}
   return r;
 }
+function catOf(t){t=t||"";
+  if(/^Possible beacon:/.test(t))return{label:"Beacon",icon:"beacon"};
+  if(/reached a new country:/.test(t))return{label:"New country",icon:"globe"};
+  if(/rogue DHCP/i.test(t))return{label:"Rogue DHCP",icon:"shield"};
+  if(/^New device joined:/.test(t))return{label:"New device",icon:"newdev"};
+  if(/camera|security holes/i.test(t))return{label:"Camera",icon:"camera"};
+  if(/scanning|probing|decoy/i.test(t))return{label:"Decoy / scan",icon:"shield"};
+  if(/impersonating your router|ARP/i.test(t))return{label:"ARP spoof",icon:"shield"};
+  if(/tunneling|Unusual domain|watched|flagged threat|reaching/i.test(t))return{label:"Domain",icon:"globe"};
+  return{label:"Alert",icon:"shield"};
+}
 function threats(s){
   const t=document.getElementById("threats");t.textContent="";
   const pending=s.pending||[];
@@ -953,7 +979,7 @@ function threats(s){
   incs.forEach(i=>{
     const f=(i.findings&&i.findings[0])||{};
     const c=el("div","card "+i.level);
-    const head=el("div");head.append(el("span","lvl",words[i.level]||""),chip(i.status));c.append(head);
+    const head=el("div","chead2");const cat=catOf(i.title);head.append(icon(cat.icon),el("span","cat",cat.label),el("span","lvl",words[i.level]||""),chip(i.status));c.append(head);
     c.append(el("h3",null,i.title));
     if(i.count>1)c.append(el("div","sub","Seen "+i.count+" times"));
     if(f.explain)c.append(el("div","ex",f.explain));
