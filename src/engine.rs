@@ -254,18 +254,27 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config, board: Sh
                         tokio::task::spawn_blocking(move || save_dev_cc(&snap));
                         let ck = format!("{}|{}", ev.src, ev.detail);
                         if established && !first_run && cc_seen.insert(ck) {
-                            new_finding.push(
-                                Finding::new(
-                                    Level::Look,
-                                    format!("{} reached a new country: {}", ev.src, ev.detail),
-                                    ev.src.clone(),
-                                    vec![
-                                        format!("{} looked up a name that resolves to {}, somewhere it had not reached before.", ev.src, ev.detail),
-                                        "A device suddenly talking to a new country can be normal, or a sign it was taken over.".into(),
-                                    ],
-                                )
-                                .advise("If this device has a reason to reach there, ignore it. If not, watch it or isolate it."),
-                            );
+                            // A router / AP / mesh unit NATs many devices, so every
+                            // country they reach shows up as the one host: skip it.
+                            let mac = macs.read().await.get(&ev.src).cloned().unwrap_or_default();
+                            let vendor = vendor_for(&mac);
+                            let dname = devices.get(&ev.src).map(|d| d.name.clone()).unwrap_or_default();
+                            let dports = devices.get(&ev.src).map(|d| d.ports.clone()).unwrap_or_default();
+                            let dkind = kind(&dname, &dports, &vendor, &mac);
+                            if !is_mesh_host(&ev.src, &dkind, &vendor) {
+                                new_finding.push(
+                                    Finding::new(
+                                        Level::Look,
+                                        format!("{} reached a new country: {}", ev.src, ev.detail),
+                                        ev.src.clone(),
+                                        vec![
+                                            format!("{} looked up a name that resolves to {}, somewhere it had not reached before.", ev.src, ev.detail),
+                                            "A device suddenly talking to a new country can be normal, or a sign it was taken over.".into(),
+                                        ],
+                                    )
+                                    .advise("If this device has a reason to reach there, ignore it. If not, watch it or isolate it."),
+                                );
+                            }
                         }
                     }
                 }
@@ -893,13 +902,35 @@ fn save_dev_cc(map: &HashMap<String, HashSet<String>>) {
     }
 }
 
+/// A host that routes or bridges other devices behind it: the gateway itself, a
+/// router/AP kind, or a known mesh vendor. Such a host carries the whole fleet's
+/// traffic, so country-drift on it is everyone's countries at once — not a signal
+/// about one device — and is excluded.
+fn is_mesh_host(ip: &str, kind: &str, vendor: &str) -> bool {
+    if ip.ends_with(".1") || kind == "Router or Wi-Fi" {
+        return true;
+    }
+    let v = vendor.to_ascii_lowercase();
+    ["google", "eero", "netgear", "ubiquiti", "linksys", "asus", "tp-link", "tplink"]
+        .iter()
+        .any(|m| v.starts_with(m))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{is_random_mac, kind, vendor_for};
+    use super::{is_mesh_host, is_random_mac, kind, vendor_for};
     use std::collections::BTreeSet;
 
     fn ports(list: &[u16]) -> BTreeSet<u16> {
         list.iter().copied().collect()
+    }
+
+    #[test]
+    fn mesh_hosts_excluded_from_drift() {
+        assert!(is_mesh_host("10.0.0.1", "Device", ""));             // the gateway
+        assert!(is_mesh_host("10.0.0.42", "Device", "Google, Inc.")); // a mesh unit
+        assert!(is_mesh_host("10.0.0.5", "Router or Wi-Fi", ""));    // a router by kind
+        assert!(!is_mesh_host("10.0.0.88", "Computer", "Intel"));    // an ordinary host
     }
 
     #[test]
