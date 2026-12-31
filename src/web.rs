@@ -679,6 +679,7 @@ let blockState={active:false,set:new Set()};
 let openCC=new Set();
 let curTab="overview";
 let devPage=0;
+let thrPage=0;
 const sig={};
 async function loadBlocks(){
   try{const r=await (await fetch("/blocks",{headers:{"X-Picket-Key":key}})).json();
@@ -976,7 +977,10 @@ function threats(s){
     t.append(box);
   }
   incs.sort((a,b)=>((rank[b.level]??0)-(rank[a.level]??0))||((b.updated||0)-(a.updated||0)));
-  incs.forEach(i=>{
+  const THR_PER=6;
+  const tpages=Math.max(1,Math.ceil(incs.length/THR_PER));
+  thrPage=Math.min(Math.max(0,thrPage),tpages-1);
+  incs.slice(thrPage*THR_PER,thrPage*THR_PER+THR_PER).forEach(i=>{
     const f=(i.findings&&i.findings[0])||{};
     const c=el("div","card "+i.level);
     const head=el("div","chead2");const cat=catOf(i.title);head.append(icon(cat.icon),el("span","cat",cat.label),el("span","lvl",words[i.level]||""),chip(i.status));c.append(head);
@@ -994,6 +998,13 @@ function threats(s){
     foot.append(res);c.append(foot);
     t.append(c);
   });
+  if(tpages>1){
+    const pg=el("div","pager");
+    const prev=el("button","pgbtn");prev.type="button";prev.textContent="\u2039 Prev";prev.disabled=thrPage===0;prev.addEventListener("click",()=>{thrPage--;threats(lastState);});
+    const lab=el("span","pglabel");lab.textContent="Page "+(thrPage+1)+" of "+tpages+"  \u00b7  "+incs.length+" threats";
+    const next=el("button","pgbtn");next.type="button";next.textContent="Next \u203a";next.disabled=thrPage>=tpages-1;next.addEventListener("click",()=>{thrPage++;threats(lastState);});
+    pg.append(prev,lab,next);t.append(pg);
+  }
   t.append(watchNote());
 }
 function watchNote(){const w=el("div","note");w.append(Object.assign(el("b"),{textContent:"Picket watches for: "}),document.createTextNode("decoy touches, port scans, risky ports, camera flaws, watched and auto-generated (C2) domains, DNS tunneling, and ARP spoofing."));return w;}
