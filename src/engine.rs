@@ -13,6 +13,8 @@ use tokio::sync::RwLock;
 
 const KEEP_DNS: usize = 60;
 const TOP_DOMAINS: usize = 8;
+const BEACON_KEEP: usize = 12;
+const BEACON_MAX: usize = 300;
 
 /// Everything the one-page dashboard shows: threats, the device inventory, and
 /// the DNS traffic summary.
@@ -132,9 +134,13 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config, board: Sh
     // Gates the one-time enrichment (LLM explanation) and the alert/command seam
     // so a repeat detection does not re-run them; the board itself dedups cards.
     let mut fseen: HashSet<String> = HashSet::new();
+    let mut beacon: HashMap<String, VecDeque<i64>> = HashMap::new();
+    let mut beacon_seen: HashSet<String> = HashSet::new();
+    let mut dev_cc: HashMap<String, HashSet<String>> = load_dev_cc();
+    let mut cc_seen: HashSet<String> = HashSet::new();
 
     while let Some(ev) = rx.recv().await {
-        let mut new_finding: Option<Finding> = None;
+        let mut new_finding: Vec<Finding> = Vec::new();
         match ev.kind {
             EventKind::DeviceSeen => {
                 let d = devices.entry(ev.dst.clone()).or_default();
@@ -151,14 +157,23 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config, board: Sh
                     save_known(&known);
                     if !first_run {
                         fresh.insert(ev.dst.clone());
-                        new_finding = Some(
-                            Finding::new(
-                                Level::Look,
-                                format!("New device joined: {}", ev.dst),
-                                ev.dst.clone(),
-                                vec![format!("{} appeared on your network and was not here before.", ev.dst)],
-                            )
-                            .advise("If this is not one of yours, find it and remove it from the network."),
+                        let mac = macs.read().await.get(&ev.dst).cloned().unwrap_or_default();
+                        let vendor = vendor_for(&mac);
+                        let who = if !d.name.is_empty() {
+                            d.name.clone()
+                        } else if !vendor.is_empty() {
+                            format!("{vendor} device")
+                        } else {
+                            "An unknown device".to_string()
+                        };
+                        let mut why = vec![format!("{who} ({}) appeared on your network and was not here before.", ev.dst)];
+                        if !mac.is_empty() {
+                            let tail = if vendor.is_empty() { String::new() } else { format!(" ({vendor})") };
+                            why.push(format!("Hardware address {mac}{tail}."));
+                        }
+                        new_finding.push(
+                            Finding::new(Level::Look, format!("New device joined: {who}"), ev.dst.clone(), why)
+                                .advise("If this is not one of yours, find it and remove it from the network."),
                         );
                     }
                 }
@@ -189,7 +204,7 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config, board: Sh
                 if !threats.is_empty() {
                     let dom = ev.dst.to_lowercase();
                     if matches_threat(&dom, &threats) && threat_seen.insert(dom) {
-                        new_finding = Some(
+                        new_finding.push(
                             Finding::new(
                                 Level::Act,
                                 format!("A device is reaching a flagged threat: {}", ev.dst),
@@ -204,8 +219,58 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config, board: Sh
                         );
                     }
                 }
+                // Beaconing: steady-interval lookups to one domain look automated.
+                if !was_blocked && !crate::detect::under_trusted(&ev.dst) && beacon_seen.len() < BEACON_MAX {
+                    let bk = format!("{}|{}", ev.src, ev.dst);
+                    let tv = beacon.entry(bk.clone()).or_default();
+                    tv.push_front(ev.ts);
+                    tv.truncate(BEACON_KEEP);
+                    let times: Vec<i64> = tv.iter().copied().collect();
+                    if let Some(iv) = crate::detect::beacon(&times) {
+                        if beacon_seen.insert(bk) {
+                            new_finding.push(
+                                Finding::new(
+                                    Level::Look,
+                                    format!("Possible beacon: {} keeps calling {}", ev.src, ev.dst),
+                                    ev.src.clone(),
+                                    vec![
+                                        format!("{} looked up {} about every {iv}s, {} times in a row.", ev.src, ev.dst, times.len()),
+                                        "Clockwork timing like this is how automated software and malware check in.".into(),
+                                    ],
+                                )
+                                .advise("If this device and destination are expected, ignore it. If not, find the device and block the domain below.")
+                                .on_domain(ev.dst.clone()),
+                            );
+                        }
+                    }
+                }
+                // Drift: a device reaching a country it never reached before.
+                if !was_blocked && ev.detail.len() == 2 {
+                    let entry = dev_cc.entry(ev.src.clone()).or_default();
+                    if !entry.contains(&ev.detail) {
+                        let established = !entry.is_empty();
+                        entry.insert(ev.detail.clone());
+                        let snap = dev_cc.clone();
+                        tokio::task::spawn_blocking(move || save_dev_cc(&snap));
+                        let ck = format!("{}|{}", ev.src, ev.detail);
+                        if established && !first_run && cc_seen.insert(ck) {
+                            new_finding.push(
+                                Finding::new(
+                                    Level::Look,
+                                    format!("{} reached a new country: {}", ev.src, ev.detail),
+                                    ev.src.clone(),
+                                    vec![
+                                        format!("{} looked up a name that resolves to {}, somewhere it had not reached before.", ev.src, ev.detail),
+                                        "A device suddenly talking to a new country can be normal, or a sign it was taken over.".into(),
+                                    ],
+                                )
+                                .advise("If this device has a reason to reach there, ignore it. If not, watch it or isolate it."),
+                            );
+                        }
+                    }
+                }
             }
-            EventKind::HoneypotHit | EventKind::CameraRisk | EventKind::ArpSpoof | EventKind::Drift | EventKind::Vuln => {}
+            EventKind::HoneypotHit | EventKind::CameraRisk | EventKind::ArpSpoof | EventKind::Drift | EventKind::Vuln | EventKind::RogueDhcp => {}
         }
 
         // A finding, unless the event is this host's own traffic.
@@ -227,7 +292,7 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config, board: Sh
             }
         }
 
-        if let Some(f) = new_finding {
+        for f in new_finding {
             if fseen.insert(f.signature()) {
                 enforce(&cfg, &f).await;
             }
@@ -809,6 +874,22 @@ fn save_known(set: &HashSet<String>) {
     if let Ok(json) = serde_json::to_vec(set) {
         let _ = std::fs::create_dir_all(data_dir());
         let _ = std::fs::write(data_dir().join("known.json"), json);
+    }
+}
+
+/// Per-device set of destination countries seen so far, persisted so a restart
+/// does not re-alert on countries a device already reaches (drift detection).
+fn load_dev_cc() -> HashMap<String, HashSet<String>> {
+    std::fs::read(data_dir().join("dev_cc.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save_dev_cc(map: &HashMap<String, HashSet<String>>) {
+    if let Ok(json) = serde_json::to_vec(map) {
+        let _ = std::fs::create_dir_all(data_dir());
+        let _ = std::fs::write(data_dir().join("dev_cc.json"), json);
     }
 }
 

@@ -3,6 +3,7 @@ mod arp;
 mod config;
 mod contain;
 mod detect;
+mod dhcp;
 mod dns;
 mod dnsserver;
 mod engine;
@@ -37,6 +38,15 @@ async fn main() -> anyhow::Result<()> {
     }
     let macs: arp::Macs = std::sync::Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new()));
     arp::spawn_table(macs.clone(), tx.clone());
+
+    #[cfg(target_os = "linux")]
+    if cfg.dhcp_watch {
+        let gw = crate::model::own_ip().map(|ip| {
+            let o = ip.octets();
+            format!("{}.{}.{}.1", o[0], o[1], o[2])
+        });
+        dhcp::spawn(gw, tx.clone());
+    }
     hunt::spawn(cfg.hunt.clone(), shared.clone(), tx.clone());
     if let Some(log) = cfg.dns_log.clone() {
         dns::spawn(log, tx.clone());

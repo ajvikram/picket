@@ -49,6 +49,11 @@ pub struct Config {
     /// can be traced back to what was queried when. On by default.
     #[serde(default = "default_true")]
     pub dns_history: bool,
+    /// Watch for a rogue DHCP server handing out leases (Linux only). On by default.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[serde(default = "default_true")]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub dhcp_watch: bool,
     #[serde(default = "default_dns_port")]
     pub dns_port: u16,
     /// Address the DNS forwarder binds. Default all interfaces; set it to this
@@ -265,6 +270,7 @@ impl Default for Config {
             dns_serve: false,
             arp_watch: true,
             dns_history: true,
+            dhcp_watch: true,
             dns_port: default_dns_port(),
             dns_bind: default_dns_bind(),
             dns_upstream: default_dns_upstream(),

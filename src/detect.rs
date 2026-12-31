@@ -34,6 +34,7 @@ impl Detector {
             EventKind::ArpSpoof => Some(arp_finding(ev)),
             EventKind::Drift => Some(drift_finding(ev)),
             EventKind::Vuln => Some(vuln_finding(ev)),
+            EventKind::RogueDhcp => Some(rogue_dhcp_finding(ev)),
             EventKind::DeviceSeen => None,
         }
     }
@@ -153,7 +154,7 @@ const TRUSTED_SUFFIXES: &[&str] = &[
 
 /// True when `d` is exactly a trusted suffix or a sub-name of one (on a label
 /// boundary, so "evila2z.com" does not match "a2z.com").
-fn under_trusted(d: &str) -> bool {
+pub(crate) fn under_trusted(d: &str) -> bool {
     TRUSTED_SUFFIXES.iter().any(|s| {
         d == *s || (d.len() > s.len() && d.ends_with(s) && d.as_bytes()[d.len() - s.len() - 1] == b'.')
     })
@@ -266,10 +267,68 @@ fn vuln_finding(ev: &Event) -> Finding {
     .advise("Update this device's firmware or software. If there is no update, keep it off the internet.")
 }
 
+/// Decides whether lookup timestamps for one (device, domain) pair arrive on a
+/// steady clock — the signature of an automated beacon or malware heartbeat, not
+/// human-driven traffic. `times` is newest-first. Returns the mean interval in
+/// seconds when the timing is regular enough to report.
+pub(crate) fn beacon(times: &[i64]) -> Option<u64> {
+    const MIN_SAMPLES: usize = 6;
+    const MIN_INTERVAL: f64 = 60.0;
+    const MAX_INTERVAL: f64 = 3600.0;
+    const MAX_COV: f64 = 0.12;
+    if times.len() < MIN_SAMPLES {
+        return None;
+    }
+    let gaps: Vec<f64> = times.windows(2).map(|w| (w[0] - w[1]).abs() as f64).filter(|&g| g > 0.0).collect();
+    if gaps.len() < MIN_SAMPLES - 1 {
+        return None;
+    }
+    let mean = gaps.iter().sum::<f64>() / gaps.len() as f64;
+    if !(MIN_INTERVAL..=MAX_INTERVAL).contains(&mean) {
+        return None;
+    }
+    let var = gaps.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / gaps.len() as f64;
+    let cov = var.sqrt() / mean;
+    (cov <= MAX_COV).then_some(mean.round() as u64)
+}
+
+/// A DHCP server other than the gateway handed out a lease: a classic
+/// man-in-the-middle that quietly points your devices at an attacker's DNS or
+/// router. `ev.src` is the rogue server, `ev.detail` explains.
+fn rogue_dhcp_finding(ev: &Event) -> Finding {
+    Finding::new(
+        Level::Act,
+        format!("A rogue DHCP server is running: {}", ev.src),
+        ev.src.clone(),
+        vec![
+            format!("{} offered your network a DHCP lease, but it is not your gateway.", ev.src),
+            ev.detail.clone(),
+            "A rogue DHCP server can silently point your devices at an attacker's DNS or gateway.".into(),
+        ],
+    )
+    .advise("Find this device and take it off the network. If it is yours, turn off its DHCP server.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::{dns_c2, entropy};
     use crate::model::Level;
+
+    #[test]
+    fn beacon_flags_steady_timing() {
+        use super::beacon;
+        // Newest-first, a lookup every 300s: a clean heartbeat.
+        let steady: Vec<i64> = (0..8).map(|i| 10_000 - i * 300).collect();
+        assert_eq!(beacon(&steady), Some(300));
+        // Human-irregular gaps: not a beacon.
+        let jittery = [10_000i64, 9_700, 8_100, 8_050, 6_000, 5_900, 1_000, 10];
+        assert!(beacon(&jittery).is_none());
+        // Too few samples.
+        assert!(beacon(&[10_000, 9_700, 9_400]).is_none());
+        // Regular but faster than a minute: ignored as ordinary chatter.
+        let fast: Vec<i64> = (0..8).map(|i| 10_000 - i * 5).collect();
+        assert!(beacon(&fast).is_none());
+    }
 
     #[test]
     fn flags_dns_tunneling() {

@@ -38,6 +38,8 @@ pub enum EventKind {
     Drift,
     /// A sweep matched a device's service banner to a known-vulnerable fingerprint.
     Vuln,
+    /// A DHCP server other than the known gateway offered a lease (rogue DHCP).
+    RogueDhcp,
 }
 
 /// A grounded conclusion a detector drew from one or more events. The optional
