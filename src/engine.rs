@@ -228,6 +228,14 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config, board: Sh
                     let times: Vec<i64> = tv.iter().copied().collect();
                     if let Some(iv) = crate::detect::beacon(&times) {
                         if beacon_seen.insert(bk) {
+                            // A router / AP / mesh unit NATs many devices, so their
+                            // combined lookups look like one host beaconing: skip it.
+                            let mac = macs.read().await.get(&ev.src).cloned().unwrap_or_default();
+                            let vendor = vendor_for(&mac);
+                            let dname = devices.get(&ev.src).map(|d| d.name.clone()).unwrap_or_default();
+                            let dports = devices.get(&ev.src).map(|d| d.ports.clone()).unwrap_or_default();
+                            let dkind = kind(&dname, &dports, &vendor, &mac);
+                            if !is_mesh_host(&ev.src, &dkind, &vendor) {
                             new_finding.push(
                                 Finding::new(
                                     Level::Look,
@@ -241,6 +249,7 @@ pub async fn run(mut rx: Receiver<Event>, shared: Shared, cfg: Config, board: Sh
                                 .advise("If this device and destination are expected, ignore it. If not, find the device and block the domain below.")
                                 .on_domain(ev.dst.clone()),
                             );
+                            }
                         }
                     }
                 }
