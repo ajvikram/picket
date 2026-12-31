@@ -582,6 +582,8 @@ section:not([hidden]){animation:fadein .22s ease both}
 @keyframes halo{from{r:30;opacity:.45}to{r:58;opacity:0}}
 .glabel{fill:var(--soft);font-size:10.5px;font-weight:600;text-anchor:middle;text-transform:uppercase;letter-spacing:.04em;opacity:.65}
 .nlabel{fill:var(--soft);font-size:8px;font-weight:500;text-anchor:middle;opacity:.82;font-variant-numeric:tabular-nums}
+.node.infra circle.bg{fill:color-mix(in srgb,#5b8cff 14%,var(--raise));stroke-width:2.6}
+.edge.infra{stroke:color-mix(in srgb,var(--soft) 55%,transparent);stroke-width:1.6}
 /* --- device drawer --- */
 #scrim{position:fixed;inset:0;background:#0007;z-index:40;animation:fadein .2s;pointer-events:none}
 #drawer{position:fixed;top:0;right:0;height:100%;width:min(430px,93vw);background:var(--bg);border-left:1px solid var(--line);z-index:41;padding:22px;overflow-y:auto;box-shadow:-24px 0 60px -24px #000;animation:slidein .26s cubic-bezier(.2,.7,.2,1)}
@@ -1005,9 +1007,15 @@ function topology(s){
   const nets={};devs.forEach(d=>{const n=d.ip.split(".").slice(0,3).join(".");nets[n]=(nets[n]||0)+1;});
   const net=Object.keys(nets).sort((a,b)=>nets[b]-nets[a])[0];const gw=net+".1";
   const order=["Phone or tablet","Computer","TV or box","Speaker","Camera","Smart home","Printer","Router or Wi-Fi","Device"];
-  const groups={};devs.forEach(d=>{(groups[d.kind]=groups[d.kind]||[]).push(d);});
+  const fleet=devs.filter(d=>d.ip.startsWith(net+"."));
+  const gwIp=(fleet.find(d=>d.name==="_gateway")||fleet.find(d=>d.ip.endsWith(".1"))||{}).ip||gw;
+  const meshRe=/^(google|eero|netgear|ubiquiti|linksys|asus|tp-?link)/i;
+  const isInfra=d=>d.ip!==gwIp&&(d.kind==="Router or Wi-Fi"||(d.kind==="Device"&&meshRe.test((d.vendor||"").trim())));
+  const infra=fleet.filter(isInfra);
+  const leaves=fleet.filter(d=>d.ip!==gwIp&&!isInfra(d));
+  const groups={};leaves.forEach(d=>{(groups[d.kind]=groups[d.kind]||[]).push(d);});
   const gkeys=Object.keys(groups).sort((a,b)=>(order.indexOf(a)+99)%100-(order.indexOf(b)+99)%100);
-  const N=devs.length,gap=0.14,baseR=150,ringGap=60,minChord=42;
+  const N=fleet.length,gap=0.14,baseR=190,ringGap=60,minChord=42;
   const wts=gkeys.map(k=>Math.sqrt(groups[k].length)+0.5);
   const wsum=wts.reduce((a,b)=>a+b,0)||1,span=2*Math.PI-gap*gkeys.length;
   const nodes=[],labels=[];
@@ -1026,20 +1034,23 @@ function topology(s){
     labels.push({k,lx:ca*lr,ly:Math.sin(mid)*lr,anchor:ca>0.34?"start":ca<-0.34?"end":"middle"});
     acc=a1+gap/2;
   });
+  const infraR=112;
+  infra.forEach((d,i)=>{const ang=-Math.PI/2+(i+0.5)/Math.max(infra.length,1)*2*Math.PI;nodes.push({d,infra:true,dx:Math.cos(ang)*infraR,dy:Math.sin(ang)*infraR});});
   const extent=maxR+128,cx=extent,cy=extent,W=Math.round(2*extent),H=W;
   nodes.forEach(n=>{n.x=cx+n.dx;n.y=cy+n.dy;});
   labels.forEach(l=>{l.x=cx+l.lx;l.y=cy+l.ly;});
   const conSet=new Set((s.contained||[]).map(c=>c.ip));
   const esc=t=>String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
   let svg='<svg viewBox="0 0 '+W+' '+H+'" xmlns="http://www.w3.org/2000/svg">';
-  nodes.forEach(n=>{const lv=n.d.level||"",active=(n.d.lookups||0)>0;svg+='<line class="edge '+lv+(active?" flow":"")+'" x1="'+cx+'" y1="'+cy+'" x2="'+n.x.toFixed(1)+'" y2="'+n.y.toFixed(1)+'"/>';});
+  nodes.forEach(n=>{const lv=n.d.level||"",active=(n.d.lookups||0)>0;svg+='<line class="edge '+(n.infra?"infra ":"")+lv+(active?" flow":"")+'" x1="'+cx+'" y1="'+cy+'" x2="'+n.x.toFixed(1)+'" y2="'+n.y.toFixed(1)+'"/>';});
   labels.forEach(l=>{svg+='<text class="glabel" style="text-anchor:'+l.anchor+'" dominant-baseline="middle" x="'+l.x.toFixed(1)+'" y="'+l.y.toFixed(1)+'">'+esc(l.k)+'</text>';});
   svg+='<g class="gw"><circle class="halo" cx="'+cx+'" cy="'+cy+'"/><rect x="'+(cx-48)+'" y="'+(cy-25)+'" width="96" height="50" rx="11"/><text x="'+cx+'" y="'+(cy-2)+'">Gateway</text><text x="'+cx+'" y="'+(cy+15)+'" font-size="10" opacity=".85">'+esc(gw)+'</text></g>';
   nodes.forEach(n=>{
     const lv=n.d.level||"",cut=conSet.has(n.d.ip);
     let raw=n.d.name?n.d.name.split(".")[0]:(n.d.vendor?n.d.vendor.split(/[\s,]/)[0]:"."+n.d.ip.split(".").pop());
     const lbl=raw.length>9?raw.slice(0,8)+"\u2026":raw;
-    svg+='<g class="node '+lv+(cut?" cut":"")+'" data-ip="'+esc(n.d.ip)+'" transform="translate('+n.x.toFixed(1)+','+n.y.toFixed(1)+')"><circle class="bg" r="15"/><use href="#i-'+iconOf(n.d.kind)+'" x="-8.5" y="-8.5" width="17" height="17"/><text class="nlabel" y="27">'+esc(lbl)+'</text></g>';
+    const r=n.infra?19:15,ic=n.infra?20:17,off=n.infra?-10:-8.5,ty=n.infra?31:27;
+    svg+='<g class="node '+(n.infra?"infra ":"")+lv+(cut?" cut":"")+'" data-ip="'+esc(n.d.ip)+'" transform="translate('+n.x.toFixed(1)+','+n.y.toFixed(1)+')"><circle class="bg" r="'+r+'"/><use href="#i-'+iconOf(n.d.kind)+'" x="'+off+'" y="'+off+'" width="'+ic+'" height="'+ic+'"/><text class="nlabel" y="'+ty+'">'+esc(lbl)+'</text></g>';
   });
   svg+="</svg>";
   const wrap=el("div","topo");wrap.innerHTML=svg;host.append(wrap);
